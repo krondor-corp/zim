@@ -12,8 +12,7 @@ use zim_hub_web::fuzzy;
 use zim_core::fs::EntryKind;
 use zim_core::vault::VaultId;
 
-use crate::api::VaultItem;
-use crate::backend::VaultBackend;
+use crate::backend::{VaultBackend, VaultSummary};
 use crate::pages::vault::short_id;
 
 /// Most rows rendered at once; the query narrows the rest.
@@ -97,7 +96,7 @@ pub fn use_palette_shortcut(open: Callback<()>) {
 pub struct PaletteProps {
     pub backend: VaultBackend,
     pub vault_id: VaultId,
-    pub vaults: Vec<VaultItem>,
+    pub vaults: Vec<VaultSummary>,
     /// The open file's path; the delete action needs one.
     pub open_path: Option<String>,
     pub on_action: Callback<PaletteAction>,
@@ -151,7 +150,7 @@ pub fn palette(props: &PaletteProps) -> Html {
         "Open vault details".into(),
     ));
     for v in &props.vaults {
-        let id = v.vault_id;
+        let id = v.id;
         if id != props.vault_id {
             let name = if v.name.is_empty() {
                 short_id(&id.to_string())

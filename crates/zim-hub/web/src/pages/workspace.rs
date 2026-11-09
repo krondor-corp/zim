@@ -4,16 +4,16 @@
 //! vaults it redirects to the vault picker (`pages::vaults`), which
 //! renders the "create your first vault" empty state. Choosing a vault
 //! explicitly ("Open a vault") goes to that picker, never through here.
+//! Listing and creation go through `backend` (the hub, or the local
+//! daemon on the desktop).
 
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 use zim_core::vault::VaultId;
-use zim_wasm::WasmFs;
 
-use crate::api::fetch_vaults;
+use crate::backend;
 use crate::routes::Route;
-use crate::util::{jserr, origin};
 
 const LAST_VAULT_KEY: &str = "zim.last_vault";
 
@@ -37,13 +37,12 @@ pub fn last_vault() -> Option<VaultId> {
 /// vault picker and the switcher's "+ New vault" dialog.
 pub fn create_vault(name: String, user_id: String, navigator: Navigator, error: Callback<String>) {
     spawn_local(async move {
-        match WasmFs::init(name, origin(), user_id).await {
-            Ok(fs) => {
-                let id = fs.id();
+        match backend::create_vault(name, user_id).await {
+            Ok(id) => {
                 remember_vault(&id);
                 navigator.push(&Route::Vault { id });
             }
-            Err(e) => error.emit(jserr(e.into())),
+            Err(e) => error.emit(e),
         }
     });
 }
@@ -57,11 +56,11 @@ pub fn workspace() -> Html {
         let error = error.clone();
         use_effect_with((), move |_| {
             spawn_local(async move {
-                match fetch_vaults().await {
+                match backend::list_vaults().await {
                     Ok(list) => {
                         // Last-opened when it still exists, else first;
                         // none at all → the picker's empty state.
-                        let ids: Vec<VaultId> = list.iter().map(|v| v.vault_id).collect();
+                        let ids: Vec<VaultId> = list.iter().map(|v| v.id).collect();
                         let target = last_vault()
                             .filter(|id| ids.contains(id))
                             .or_else(|| ids.first().copied());

@@ -30,6 +30,10 @@ pub struct SharesResponse {
 pub struct ShareInfo {
     /// DID URL of the share recipient (who decrypts).
     pub peer: String,
+    /// Hex Ed25519 key the secret is sealed to. Empty from daemons that
+    /// predate it.
+    #[serde(default)]
+    pub key: String,
     /// The relay host this share is reached *through* (e.g. the hub for a
     /// browser key), or absent for a directly-dialed peer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,8 +49,9 @@ pub async fn handler(
         .manifest()
         .shares()
         .iter()
-        .map(|(_, share)| ShareInfo {
+        .map(|(key, share)| ShareInfo {
             peer: share.identity().to_string(),
+            key: key.to_hex(),
             via: share.via().map(|v| v.to_string()),
         })
         .collect();

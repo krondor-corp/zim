@@ -16,8 +16,8 @@ use zim_hub_web::save_queue::SaveQueue;
 use zim_core::vault::VaultId;
 use zim_wasm::VaultInfo;
 
-use crate::api::{fetch_devices, fetch_me, fetch_vaults, Device, VaultItem};
-use crate::backend::{BackendState, ReadError, VaultBackend};
+use crate::api::{fetch_me, Device};
+use crate::backend::{self, is_desktop, BackendState, ReadError, VaultBackend, VaultSummary};
 use crate::components::dialog::{ConfirmDialog, PromptDialog};
 use crate::components::icon::{icon, Icon};
 use crate::layouts::{menu_icon, HeaderMenu, SignOutItem};
@@ -141,7 +141,7 @@ pub fn vault_tree(props: &Props) -> Html {
     // A failed restore, shown inside the history view (the live error
     // banner is hidden under it) — the view stays open to retry.
     let restore_error = use_state(String::new);
-    let vaults = use_state(Vec::<VaultItem>::new);
+    let vaults = use_state(Vec::<VaultSummary>::new);
     let ctx = use_state(|| None::<CtxMenu>);
     let dialog = use_state(|| None::<Dialog>);
     let dragging = use_state(|| None::<String>);
@@ -178,7 +178,7 @@ pub fn vault_tree(props: &Props) -> Html {
                         Ok(r) => rows.set(Some(r)),
                         Err(e) => error.set(e),
                     }
-                    if let Some(m) = backend.meta() {
+                    if let Some(m) = backend.info().await {
                         meta.set(Some(m));
                     }
                 });
@@ -198,9 +198,13 @@ pub fn vault_tree(props: &Props) -> Html {
             SaveEvent::Saving => save_state.set(SaveState::Saving),
             SaveEvent::Saved { path, text } => {
                 open_file.dispatch(OpenAction::Saved { path, text });
-                if let Some(m) = backend.meta() {
-                    meta.set(Some(m));
-                }
+                let backend = backend.clone();
+                let meta = meta.clone();
+                yew::platform::spawn_local(async move {
+                    if let Some(m) = backend.info().await {
+                        meta.set(Some(m));
+                    }
+                });
                 save_state.set(SaveState::Saved);
             }
             SaveEvent::Failed(e) => save_state.set(SaveState::Failed(e)),
@@ -300,13 +304,15 @@ pub fn vault_tree(props: &Props) -> Html {
                     Ok(()) => rebuild.emit(()),
                     Err(e) => error.set(e),
                 }
-                if let Ok(d) = fetch_devices().await {
-                    devices.set(d);
+                devices.set(backend::devices().await);
+                // The account DID is a hub concept; the desktop device is
+                // its own identity.
+                if !is_desktop() {
+                    if let Ok(Some(me)) = fetch_me().await {
+                        web_did.set(me.did);
+                    }
                 }
-                if let Ok(Some(me)) = fetch_me().await {
-                    web_did.set(me.did);
-                }
-                if let Ok(v) = fetch_vaults().await {
+                if let Ok(v) = backend::list_vaults().await {
                     vaults.set(v);
                 }
             });
@@ -828,9 +834,14 @@ pub fn vault_tree(props: &Props) -> Html {
         Callback::from(move |_: MouseEvent| dialog.set(Some(Dialog::NewVault)))
     };
 
+    // The details' name once loaded; until then, the vault list's.
     let vault_title = match &*meta {
         Some(m) if !m.name.is_empty() => m.name.clone(),
-        _ => short_id(&props.vault_id.to_string()),
+        _ => vaults
+            .iter()
+            .find(|v| v.id == props.vault_id && !v.name.is_empty())
+            .map(|v| v.name.clone())
+            .unwrap_or_else(|| short_id(&props.vault_id.to_string())),
     };
     let active = open_file
         .0
@@ -846,10 +857,9 @@ pub fn vault_tree(props: &Props) -> Html {
                 trigger_class={classes!("app-header__crumb", "app-header__crumb--current", "vault-switch__trigger")}
                 trigger={html! { <>{ vault_title.clone() }{ icon(Icon::Chevron, None) }</> }}>
                 { for vaults.iter().map(|v| {
-                    let id = v.vault_id;
-                    let name = if v.name.is_empty() { short_id(&id.to_string()) } else { v.name.clone() };
+                    let name = if v.name.is_empty() { short_id(&v.id.to_string()) } else { v.name.clone() };
                     html! {
-                        <Link<Route> to={Route::Vault { id }} classes="app-menu__item">
+                        <Link<Route> to={Route::Vault { id: v.id }} classes="app-menu__item">
                             { name }
                         </Link<Route>>
                     }
@@ -991,6 +1001,8 @@ pub fn vault_tree(props: &Props) -> Html {
         })
     };
 
+    let desktop = is_desktop();
+
     let details_modal = if *show_details {
         let close = {
             let show_details = show_details.clone();
@@ -1025,7 +1037,10 @@ pub fn vault_tree(props: &Props) -> Html {
                 <HeaderMenu trigger={menu_icon()}>
                     <Link<Route> to={Route::Vaults} classes="app-menu__item">{ "Open a vault" }</Link<Route>>
                     <Link<Route> to={Route::Settings} classes="app-menu__item">{ "Settings" }</Link<Route>>
-                    <SignOutItem />
+                    // Sign-out is a hub session; the desktop has none.
+                    if !desktop {
+                        <SignOutItem />
+                    }
                 </HeaderMenu>
                 <button type="button" class="app-header__back" onclick={on_back}>
                     { icon(Icon::Back, Some("Back to files")) }

@@ -18,6 +18,7 @@ use serde::Deserialize;
 
 use crate::cli::op::Op;
 use crate::cli::ui;
+use crate::version::parse_semver;
 
 const REPO: &str = "krondor-corp/zim";
 const TAG_PREFIX: &str = "zim-v";
@@ -62,16 +63,6 @@ struct Release {
 struct Asset {
     name: String,
     browser_download_url: String,
-}
-
-/// `(major, minor, patch)` from `x.y.z`; `None` on anything else.
-fn parse_semver(v: &str) -> Option<(u64, u64, u64)> {
-    let mut it = v.trim().trim_start_matches('v').splitn(3, '.');
-    Some((
-        it.next()?.parse().ok()?,
-        it.next()?.parse().ok()?,
-        it.next()?.parse().ok()?,
-    ))
 }
 
 /// The release-asset name for this binary: platform + whether this

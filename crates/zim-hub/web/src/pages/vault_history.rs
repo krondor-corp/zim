@@ -1,8 +1,9 @@
 //! Version history: browse the vault's signed manifest chain and read any
 //! version as it was. Three read-only columns — versions (newest first,
-//! from the hub's `/log`), the picked version's tree, and a file preview
-//! with "Restore this file". Reads go through a [`WasmVersion`] handle,
-//! which has no `save`; restoring hands the old bytes to the parent, which
+//! from the backend's log), the picked version's tree, and a file preview
+//! with "Restore this file". Reads go through a [`Version`] handle (the
+//! hub's `WasmVersion`, or the daemon read `at` a height), which has no
+//! write; restoring hands the old bytes to the parent, which
 //! writes them forward on the live vault as a normal save. The chain is
 //! append-only — nothing here rewrites it.
 //!
@@ -15,16 +16,17 @@ use std::rc::Rc;
 use yew::prelude::*;
 use zim_core::vault::VaultId;
 use zim_hub_web::nav::HistoryPage;
-use zim_wasm::{VersionSummary, WasmVersion, BLOB_PENDING};
+use zim_wasm::{DirEntry, VersionSummary};
 
 use crate::api::Device;
-use crate::backend::{rows, Row};
+use crate::backend::version::{history, Version};
+use crate::backend::ReadError;
 use crate::pages::vault_editor::OpenFile;
 use crate::pages::vault_file::{
     digest, guess_mime, is_textual, object_url, SYNC_RETRIES, SYNC_RETRY_MS,
 };
 use crate::pages::vault_history_view::{author_label, file_preview, tree_list, version_row};
-use crate::util::{jserr, origin, sleep};
+use crate::util::sleep;
 
 /// Versions fetched per page of the chain walk.
 const PAGE: u32 = 20;
@@ -50,10 +52,10 @@ pub struct HistoryProps {
     pub on_nav: Callback<Option<Callback<()>>>,
 }
 
-type Snapshot = Rc<RefCell<Option<Rc<WasmVersion>>>>;
+type Snapshot = Rc<RefCell<Option<Rc<Version>>>>;
 
 /// The open snapshot, cloned out so no borrow is held across an await.
-fn snapshot(snap: &Snapshot) -> Result<Rc<WasmVersion>, String> {
+fn snapshot(snap: &Snapshot) -> Result<Rc<Version>, String> {
     snap.borrow()
         .clone()
         .ok_or_else(|| "no version open".into())
@@ -64,7 +66,7 @@ fn snapshot(snap: &Snapshot) -> Result<Rc<WasmVersion>, String> {
 /// `on_pending` fires and the read is retried, as the live editor does.
 /// `Ok(None)` when `still_wanted` turns false mid-wait.
 async fn cat_synced(
-    v: &WasmVersion,
+    v: &Version,
     path: &str,
     still_wanted: impl Fn() -> bool,
     on_pending: impl Fn(),
@@ -76,19 +78,15 @@ async fn cat_synced(
         if !still_wanted() {
             return Ok(None);
         }
-        match v.cat(path.to_string()).await {
+        match v.cat(path).await {
             Ok(bytes) => return Ok(Some(bytes)),
-            Err(e) if js_sys::Error::from(e.clone()).name() == BLOB_PENDING => on_pending(),
-            Err(e) => return Err(jserr(e)),
+            Err(ReadError::Pending) => on_pending(),
+            Err(ReadError::Failed(e)) => return Err(e),
         }
     }
     Err(format!(
         "{path} hasn't reached the hub yet \u{2014} try again in a moment"
     ))
-}
-
-async fn ls(v: &WasmVersion, dir: &str) -> Result<Vec<Row>, String> {
-    v.ls(dir).await.map(rows).map_err(|e| jserr(e.into()))
 }
 
 #[function_component(HistoryView)]
@@ -105,7 +103,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
     // still waiting on the hub.
     let file_seq = use_mut_ref(|| 0u32);
     let dir = use_state(|| "/".to_string());
-    let entries = use_state(|| None::<Vec<Row>>);
+    let entries = use_state(|| None::<Vec<DirEntry>>);
     let preview = use_state(|| None::<OpenFile>);
     // Whether the previewed file is the same revision at the live head
     // (nothing to restore). `None` when the comparison couldn't be made.
@@ -127,9 +125,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
             let head = head.clone();
             let error = error.clone();
             yew::platform::spawn_local(async move {
-                let page = WasmVersion::history(vault_id, &origin(), from, PAGE)
-                    .await
-                    .map_err(|e| jserr(e.into()));
+                let page = history(vault_id, from, PAGE).await;
                 match page {
                     Ok(page) => {
                         if from.is_none() {
@@ -192,7 +188,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
             preview.set(None);
             yew::platform::spawn_local(async move {
                 let listed = match snapshot(&snap) {
-                    Ok(v) => ls(&v, &to).await,
+                    Ok(v) => v.ls(&to).await,
                     Err(e) => Err(e),
                 };
                 if *seq.borrow() != ticket {
@@ -236,7 +232,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
             let error = error.clone();
             let browse = browse.clone();
             yew::platform::spawn_local(async move {
-                let opened = WasmVersion::open(vault_id, height, &origin()).await;
+                let opened = Version::open(vault_id, height).await;
                 if *seq.borrow() != ticket {
                     return;
                 }
@@ -245,7 +241,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
                         *snap.borrow_mut() = Some(Rc::new(v));
                         browse.emit("/".to_string());
                     }
-                    Err(e) => error.set(jserr(e.into())),
+                    Err(e) => error.set(e),
                 }
             });
         })
@@ -301,7 +297,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
                     };
                     // Unknown on failure: Restore stays offered and
                     // re-checks on click.
-                    let same = v.is_unchanged(path.clone()).await.ok();
+                    let same = v.is_unchanged(&path).await.ok();
                     Ok::<_, String>(Some((file, same)))
                 }
                 .await;
@@ -347,10 +343,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
                     // changed (or been reverted) since it was opened. A
                     // file that is still this revision has nothing to
                     // restore — never write a no-op version.
-                    if v.is_unchanged(path.clone())
-                        .await
-                        .map_err(|e| jserr(e.into()))?
-                    {
+                    if v.is_unchanged(&path).await? {
                         unchanged.set(Some(true));
                         return Ok(None);
                     }

@@ -147,6 +147,7 @@ pub use fs::{ShareInfo, VaultInfo, WasmFs};
 mod read;
 #[cfg(target_arch = "wasm32")]
 pub use read::BLOB_PENDING;
+pub use zim_core::fs::{DirEntry, EntryKind};
 #[cfg(target_arch = "wasm32")]
 mod version;
 #[cfg(target_arch = "wasm32")]

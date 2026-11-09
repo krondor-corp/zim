@@ -3,9 +3,11 @@
 //! through `api`.
 
 pub mod admin;
+pub mod desktop;
 pub mod devices;
 pub mod gate;
 pub mod markdown_editor;
+pub mod node_settings;
 pub mod not_found;
 pub mod settings;
 pub mod vault;

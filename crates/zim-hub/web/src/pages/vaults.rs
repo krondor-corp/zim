@@ -7,7 +7,7 @@ use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-use crate::api::{fetch_vaults, VaultItem};
+use crate::backend::{self, VaultSummary};
 use crate::components::dialog::PromptDialog;
 use crate::pages::vault::short_id;
 use crate::pages::workspace::{create_vault, last_vault};
@@ -23,7 +23,7 @@ pub struct Props {
 pub fn vaults(props: &Props) -> Html {
     let error = use_state(String::new);
     // None = still loading.
-    let list = use_state(|| None::<Vec<VaultItem>>);
+    let list = use_state(|| None::<Vec<VaultSummary>>);
     let navigator = use_navigator().expect("router context");
 
     {
@@ -31,7 +31,7 @@ pub fn vaults(props: &Props) -> Html {
         let error = error.clone();
         use_effect_with((), move |_| {
             spawn_local(async move {
-                match fetch_vaults().await {
+                match backend::list_vaults().await {
                     Ok(v) => list.set(Some(v)),
                     Err(e) => {
                         error.set(e);
@@ -91,7 +91,7 @@ pub fn vaults(props: &Props) -> Html {
                     <h1>{ "Open a vault" }</h1>
                     <div class="settings-card vault-list">
                         { for v.iter().map(|item| {
-                            let id = item.vault_id;
+                            let id = item.id;
                             let id_str = id.to_string();
                             let name = if item.name.is_empty() { short_id(&id_str) } else { item.name.clone() };
                             html! {

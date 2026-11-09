@@ -4,6 +4,7 @@
 use yew::prelude::*;
 use yew_router::prelude::*;
 
+use crate::backend::is_desktop;
 use crate::routes::Route;
 
 /// "Sign out" as a header-menu item. Logout is POST-only (a GET link
@@ -122,7 +123,10 @@ pub fn pack_chrome(props: &PackChromeProps) -> Html {
                 <HeaderMenu trigger={menu_icon()}>
                     <Link<Route> to={Route::Vaults} classes="app-menu__item">{ "Open a vault" }</Link<Route>>
                     <Link<Route> to={Route::Settings} classes="app-menu__item">{ "Settings" }</Link<Route>>
-                    <SignOutItem />
+                    // Sign-out is a hub session; the desktop has none.
+                    if !is_desktop() {
+                        <SignOutItem />
+                    }
                 </HeaderMenu>
                 <div class="app-header__slot app-header__slot--left">
                     <span class="app-header__crumb app-header__crumb--current">{ props.crumb.clone() }</span>

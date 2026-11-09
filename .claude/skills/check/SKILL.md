@@ -55,6 +55,18 @@ Install: `curl -fsSL https://raw.githubusercontent.com/krondor-corp/confit/main/
 
    and `make build-web` from the root (the Trunk build).
 
+   If the branch touches `crates/zim-desktop`, `crates/zim-api/src/desktop/`,
+   or `crates/zim-hub/web` (the desktop shell is its own cargo workspace too),
+   also run from `crates/zim-desktop` (what `ci-tauri.yml` runs; the Tauri
+   build script needs `crates/zim-hub/web/dist` to exist, so build the web
+   app or create an empty `dist/index.html` first):
+
+   ```bash
+   cargo fmt -- --check
+   cargo clippy --locked --all-targets -- -D warnings
+   cargo test --locked
+   ```
+
 3. Report a summary:
    - Build: PASS/FAIL
    - Tests: PASS/FAIL

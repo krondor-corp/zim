@@ -1,0 +1,30 @@
+[package]
+name = "zim-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Tauri 2 desktop shell: the hub SPA over the local zim daemon's HTTP API."
+
+# Standalone (own workspace + Cargo.lock): Tauri pulls webkit/GTK deps that
+# `cargo build --workspace` shouldn't. Excluded from the root workspace.
+[workspace]
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+thiserror = "1.0"
+tokio = { version = "1.0", features = ["full"] }
+url = "2.5"
+
+# The daemon's typed client + the library half of `zim hub login`. The
+# daemon itself is the user's own `zim` install; the app only talks to it.
+zim-cli = { path = "../zim", features = ["hub"] }
+zim-api = { path = "../zim-api", features = ["desktop"] }
+zim-core = { path = "../zim-core" }
+zim-crypto = { path = "../zim-crypto" }
+zim-did = { path = "../zim-did" }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+

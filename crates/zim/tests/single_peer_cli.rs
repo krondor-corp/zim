@@ -345,3 +345,34 @@ fn log_pages_newest_first() {
     );
     assert_eq!(heights(&page2), [1, 0]);
 }
+
+#[test]
+fn alice_adds_a_file_bigger_than_two_megabytes() {
+    // axum's extractors default to a 2 MB body limit, which used to win
+    // over the daemon's own upload cap and refuse the upload with 413.
+    let home = tempfile::tempdir().expect("tempdir");
+    let port = 17196;
+    write_config(&home, port);
+    let _daemon = spawn_daemon(&home, port);
+    wait_for_port(port, Duration::from_secs(10));
+    run(&home, &["vault", "create", "media"]);
+
+    // Alice adds a 3 MB recording.
+    let recording: Vec<u8> = (0..3 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    let (add, _) = run_with_stdin(
+        &home,
+        &["vault", "add", "media", "/recording.bin"],
+        &recording,
+    );
+    let add_json: serde_json::Value = serde_json::from_str(add.trim()).expect("add json");
+    assert_eq!(add_json["path"], "/recording.bin", "add: {add}");
+
+    // It reads back byte for byte.
+    let (cat, _) = run(&home, &["vault", "cat", "media", "/recording.bin"]);
+    let cat_bytes: Vec<u8> = serde_json::from_str(cat.trim()).expect("cat json");
+    assert!(
+        cat_bytes == recording,
+        "read back {} bytes",
+        cat_bytes.len()
+    );
+}

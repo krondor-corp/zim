@@ -3,6 +3,7 @@
 target/
 crates/zim-hub/web/target/
 crates/zim-hub/web/dist/
+crates/zim-web/target/
 data/
 web/_site/
 .git/

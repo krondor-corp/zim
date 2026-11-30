@@ -33,7 +33,8 @@ crates/
 ├── zim-api/       # Shared HTTP contract + typed client (daemon RPC + hub routes + JWT)
 ├── zim-peer/      # Peer machinery: sync coordinator, blob/log/contact stores, iroh transport, runtime
 ├── zim/           # Daemon binary `zim` + CLI + HTTP API + FUSE mounts (feature `fuse`)
-├── zim-hub/       # Hub server: ciphertext mirror + did:web identity (+ wasm/ browser SDK, web/ Yew SPA)
+├── zim-web/       # Web UI (Yew library, own workspace): the vault workspace over a host-provided Backend
+├── zim-hub/       # Hub server: ciphertext mirror + did:web identity (+ wasm/ browser SDK, web/ the hub's app: zim-web + hub backend)
 ├── zim-e2e/       # E2E harness bin: hermetic daemons + fixtures + convergence verdicts (never published)
 └── zim-ios/       # iOS shell (Tauri 2, own workspace, excluded from `cargo build`): hub SPA in a webview + system-sheet sign-in
 

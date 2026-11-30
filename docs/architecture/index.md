@@ -9,7 +9,9 @@ engineering rules live in [`patterns/`](../patterns/index.md).
 Dependencies point inward:
 
 ```text
-zim-hub/web -> zim-hub/wasm -> zim-api, zim-core, zim-crypto, zim-did
+zim-hub/web -> zim-web, zim-hub/wasm
+zim-web     -> zim-api, zim-core, zim-crypto
+zim-hub/wasm -> zim-api, zim-core, zim-crypto, zim-did
 
 zim-hub -> zim-peer, zim-api, zim-core, zim-crypto, zim-did
 zim     -> zim-peer, zim-api, zim-core, zim-crypto, zim-did
@@ -25,7 +27,11 @@ zim-did  -> zim-crypto
 - `zim-peer` owns native storage, iroh transport, synchronization, and service
   lifecycle.
 - `zim` and `zim-hub` compose those libraries into deployable processes.
-- `zim-hub/wasm` and `zim-hub/web` keep plaintext vault operations in the
+- `zim-web` is the vault UI as a library; it reaches vaults only through
+  its `Backend` trait, which the host app implements. It never links a
+  host's SDK.
+- `zim-hub/web` is the hub's app: `zim-web` over a `Backend` built on
+  `zim-hub/wasm`. With the SDK, it keeps plaintext vault operations in the
   browser.
 
 ## Subsystems

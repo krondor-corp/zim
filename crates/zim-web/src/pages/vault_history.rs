@@ -1,7 +1,7 @@
 //! Version history: browse the vault's signed manifest chain and read any
 //! version as it was. Three read-only columns — versions (newest first,
 //! from the hub's `/log`), the picked version's tree, and a file preview
-//! with "Restore this file". Reads go through a [`WasmVersion`] handle,
+//! with "Restore this file". Reads go through a [`Version`] handle,
 //! which has no `save`; restoring hands the old bytes to the parent, which
 //! writes them forward on the live vault as a normal save. The chain is
 //! append-only — nothing here rewrites it.
@@ -12,20 +12,20 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::nav::HistoryPage;
 use yew::prelude::*;
 use zim_core::vault::VaultId;
 use zim_core::vault::VersionSummary;
-use zim_hub_web::nav::HistoryPage;
-use zim_wasm::{WasmVersion, BLOB_PENDING};
 
-use crate::api::Device;
-use crate::backend::{rows, Row};
+use zim_api::hub::Device;
+
+use crate::backend::{rows, use_backend, ReadError, Row, Version};
 use crate::pages::vault_editor::OpenFile;
 use crate::pages::vault_file::{
     digest, guess_mime, is_textual, object_url, SYNC_RETRIES, SYNC_RETRY_MS,
 };
 use crate::pages::vault_history_view::{author_label, file_preview, tree_list, version_row};
-use crate::util::{jserr, origin, sleep};
+use crate::util::sleep;
 
 /// Versions fetched per page of the chain walk.
 const PAGE: u32 = 20;
@@ -51,10 +51,10 @@ pub struct HistoryProps {
     pub on_nav: Callback<Option<Callback<()>>>,
 }
 
-type Snapshot = Rc<RefCell<Option<Rc<WasmVersion>>>>;
+type Snapshot = Rc<RefCell<Option<Rc<dyn Version>>>>;
 
 /// The open snapshot, cloned out so no borrow is held across an await.
-fn snapshot(snap: &Snapshot) -> Result<Rc<WasmVersion>, String> {
+fn snapshot(snap: &Snapshot) -> Result<Rc<dyn Version>, String> {
     snap.borrow()
         .clone()
         .ok_or_else(|| "no version open".into())
@@ -65,7 +65,7 @@ fn snapshot(snap: &Snapshot) -> Result<Rc<WasmVersion>, String> {
 /// `on_pending` fires and the read is retried, as the live editor does.
 /// `Ok(None)` when `still_wanted` turns false mid-wait.
 async fn cat_synced(
-    v: &WasmVersion,
+    v: &dyn Version,
     path: &str,
     still_wanted: impl Fn() -> bool,
     on_pending: impl Fn(),
@@ -77,10 +77,10 @@ async fn cat_synced(
         if !still_wanted() {
             return Ok(None);
         }
-        match v.cat(path.to_string()).await {
+        match v.cat(path).await {
             Ok(bytes) => return Ok(Some(bytes)),
-            Err(e) if js_sys::Error::from(e.clone()).name() == BLOB_PENDING => on_pending(),
-            Err(e) => return Err(jserr(e)),
+            Err(ReadError::Pending) => on_pending(),
+            Err(ReadError::Failed(e)) => return Err(e),
         }
     }
     Err(format!(
@@ -88,12 +88,13 @@ async fn cat_synced(
     ))
 }
 
-async fn ls(v: &WasmVersion, dir: &str) -> Result<Vec<Row>, String> {
-    v.ls(dir).await.map(rows).map_err(|e| jserr(e.into()))
+async fn ls(v: &dyn Version, dir: &str) -> Result<Vec<Row>, String> {
+    v.ls(dir).await.map(rows)
 }
 
 #[function_component(HistoryView)]
 pub fn history_view(props: &HistoryProps) -> Html {
+    let backend = use_backend();
     let versions = use_state(Vec::<VersionSummary>::new);
     // Height the next "Load older" page starts at; None once genesis is in.
     let older = use_state(|| None::<u64>);
@@ -117,6 +118,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
     let syncing = use_state(|| None::<String>);
 
     let load_page = {
+        let backend = backend.clone();
         let versions = versions.clone();
         let older = older.clone();
         let head = head.clone();
@@ -127,10 +129,9 @@ pub fn history_view(props: &HistoryProps) -> Html {
             let older = older.clone();
             let head = head.clone();
             let error = error.clone();
+            let backend = backend.clone();
             yew::platform::spawn_local(async move {
-                let page = WasmVersion::history(vault_id, &origin(), from, PAGE)
-                    .await
-                    .map_err(|e| jserr(e.into()));
+                let page = backend.history(vault_id, from, PAGE).await;
                 match page {
                     Ok(page) => {
                         if from.is_none() {
@@ -193,7 +194,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
             preview.set(None);
             yew::platform::spawn_local(async move {
                 let listed = match snapshot(&snap) {
-                    Ok(v) => ls(&v, &to).await,
+                    Ok(v) => ls(&*v, &to).await,
                     Err(e) => Err(e),
                 };
                 if *seq.borrow() != ticket {
@@ -211,6 +212,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
     };
 
     let pick = {
+        let backend = backend.clone();
         let snap = snap.clone();
         let seq = seq.clone();
         let selected = selected.clone();
@@ -236,17 +238,18 @@ pub fn history_view(props: &HistoryProps) -> Html {
             let seq = seq.clone();
             let error = error.clone();
             let browse = browse.clone();
+            let backend = backend.clone();
             yew::platform::spawn_local(async move {
-                let opened = WasmVersion::open(vault_id, height, &origin()).await;
+                let opened = backend.version(vault_id, height).await;
                 if *seq.borrow() != ticket {
                     return;
                 }
                 match opened {
                     Ok(v) => {
-                        *snap.borrow_mut() = Some(Rc::new(v));
+                        *snap.borrow_mut() = Some(v);
                         browse.emit("/".to_string());
                     }
-                    Err(e) => error.set(jserr(e.into())),
+                    Err(e) => error.set(e),
                 }
             });
         })
@@ -282,7 +285,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
                         preview.set(None);
                         syncing.set(Some(path.clone()));
                     };
-                    let Some(bytes) = cat_synced(&v, &path, current, pending).await? else {
+                    let Some(bytes) = cat_synced(&*v, &path, current, pending).await? else {
                         return Ok(None);
                     };
                     let name = path.rsplit('/').next().unwrap_or_default();
@@ -302,7 +305,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
                     };
                     // Unknown on failure: Restore stays offered and
                     // re-checks on click.
-                    let same = v.is_unchanged(path.clone()).await.ok();
+                    let same = v.is_unchanged(&path).await.ok();
                     Ok::<_, String>(Some((file, same)))
                 }
                 .await;
@@ -348,16 +351,13 @@ pub fn history_view(props: &HistoryProps) -> Html {
                     // changed (or been reverted) since it was opened. A
                     // file that is still this revision has nothing to
                     // restore — never write a no-op version.
-                    if v.is_unchanged(path.clone())
-                        .await
-                        .map_err(|e| jserr(e.into()))?
-                    {
+                    if v.is_unchanged(&path).await? {
                         unchanged.set(Some(true));
                         return Ok(None);
                     }
                     unchanged.set(Some(false));
                     let pending = || syncing.set(Some(path.clone()));
-                    cat_synced(&v, &path, || true, pending).await
+                    cat_synced(&*v, &path, || true, pending).await
                 }
                 .await;
                 syncing.set(None);

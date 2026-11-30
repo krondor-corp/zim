@@ -5,8 +5,8 @@
 use web_sys::EventTarget;
 use yew::prelude::*;
 
+use crate::long_press::{Press, HOLD_MS};
 use crate::util::sleep;
-use zim_hub_web::long_press::{Press, HOLD_MS};
 
 /// A finger was held still: where (viewport px), and what it pressed.
 pub struct Held {

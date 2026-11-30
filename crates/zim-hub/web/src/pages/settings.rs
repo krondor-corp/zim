@@ -7,10 +7,11 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 
 use crate::api::Me;
-use crate::components::field;
-use crate::components::icon::{icon, Icon};
+use zim_web::components::field;
+use zim_web::components::icon::{icon, Icon};
+use zim_web::routes::Route;
+
 use crate::pages::devices::Devices;
-use crate::routes::Route;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {

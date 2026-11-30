@@ -10,11 +10,11 @@ use zim_crypto::PublicKey;
 
 use crate::backend::Row;
 
-use crate::api::Device;
 use crate::components::icon::{icon, Icon};
 use crate::pages::vault::short_id;
 use crate::pages::vault_details::{device_for, own_label};
 use crate::pages::vault_editor::{media_preview, OpenFile};
+use zim_api::hub::Device;
 
 pub(crate) fn author_label(author: Option<&PublicKey>, devices: &[Device]) -> String {
     match author {

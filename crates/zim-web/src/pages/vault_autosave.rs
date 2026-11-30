@@ -5,10 +5,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::save_queue::SaveQueue;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use yew::prelude::*;
-use zim_hub_web::save_queue::SaveQueue;
 
 use crate::backend::VaultBackend;
 use crate::util::sleep;

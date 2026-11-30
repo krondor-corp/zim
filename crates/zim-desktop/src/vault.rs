@@ -15,9 +15,10 @@ use zim::daemon::api::v0::vault::ls::LsRequest;
 use zim::daemon::api::v0::vault::mkdir::MkdirRequest;
 use zim::daemon::api::v0::vault::mv::MvRequest;
 use zim::daemon::api::v0::vault::rm::RmRequest;
-use zim_core::fs::{AbsPath, DirEntry};
+use zim_core::fs::AbsPath;
 use zim_desktop_ipc::{
-    AddHeaders, CommandError, CreateVault, Head, VaultMove, VaultPath, VaultRef, VaultSummary,
+    AddHeaders, CommandError, CreateVault, Head, Listed, VaultMove, VaultPath, VaultRef,
+    VaultSummary,
 };
 
 use crate::error::{from_api, CmdResult};
@@ -82,7 +83,7 @@ pub async fn vault_head(state: State<'_, AppState>, args: VaultRef) -> CmdResult
 }
 
 #[tauri::command]
-pub async fn vault_ls(state: State<'_, AppState>, args: VaultPath) -> CmdResult<Vec<DirEntry>> {
+pub async fn vault_ls(state: State<'_, AppState>, args: VaultPath) -> CmdResult<Vec<Listed>> {
     let s = state.session().await?;
     let r = s
         .client
@@ -93,7 +94,13 @@ pub async fn vault_ls(state: State<'_, AppState>, args: VaultPath) -> CmdResult<
         })
         .await
         .map_err(from_api)?;
-    Ok(r.items)
+    Ok(r.items
+        .into_iter()
+        .map(|i| Listed {
+            name: i.name,
+            kind: i.kind,
+        })
+        .collect())
 }
 
 #[tauri::command]

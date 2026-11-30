@@ -10,21 +10,16 @@
 
 use js_sys::{Reflect, Uint8Array};
 use serde::Serialize;
-use zim_core::fs::{AbsPath, DirEntry, EntryKind};
+use zim_core::fs::{AbsPath, EntryKind};
 use zim_core::vault::VaultId;
 use zim_desktop_ipc::{
-    cmd, AddHeaders, CommandError, CreateVault, Head, LogPage, Share, VaultMove, VaultPath,
+    cmd, AddHeaders, CommandError, CreateVault, Head, Listed, LogPage, Share, VaultMove, VaultPath,
     VaultRef, VaultSummary, Version,
 };
 use zim_wasm::{ShareInfo, VaultInfo};
 
 use super::ipc::{call, call0, cat_raw, from_value, invoke_raw, Result};
-use super::{ReadError, VaultBackend};
-
-/// Directories first, then by name — as the hub backend lists.
-pub(crate) fn sort_entries(entries: &mut [DirEntry]) {
-    entries.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
-}
+use super::{rows, ReadError, Row, VaultBackend};
 
 fn abs(path: &str) -> Result<AbsPath> {
     AbsPath::new(path).ok_or_else(|| CommandError::BadRequest(format!("invalid path: {path}")))
@@ -96,14 +91,10 @@ impl VaultBackend {
         Ok(())
     }
 
-    pub(super) async fn desktop_ls(
-        &self,
-        path: &str,
-    ) -> std::result::Result<Vec<DirEntry>, String> {
+    pub(super) async fn desktop_ls(&self, path: &str) -> std::result::Result<Vec<Row>, String> {
         let run = async {
-            let mut entries: Vec<DirEntry> = call(cmd::VAULT_LS, &self.at(path)?).await?;
-            sort_entries(&mut entries);
-            Ok(entries)
+            let listed: Vec<Listed> = call(cmd::VAULT_LS, &self.at(path)?).await?;
+            Ok(rows(listed.into_iter().map(|l| (l.name, l.kind))))
         };
         run.await.map_err(|e: CommandError| e.to_string())
     }

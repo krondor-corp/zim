@@ -19,7 +19,7 @@ mod headers;
 
 pub use error::{CommandError, Incompatibility};
 pub use headers::AddHeaders;
-use zim_core::fs::AbsPath;
+use zim_core::fs::{AbsPath, EntryKind};
 use zim_core::linked_data::Link;
 use zim_core::vault::VaultId;
 use zim_crypto::PublicKey;
@@ -128,6 +128,14 @@ pub struct VaultPath {
     /// `None` = the current head. Writes ignore it.
     #[serde(default)]
     pub at: Option<u64>,
+}
+
+/// One row of `vault_ls`'s reply: a name and a kind, never the entry
+/// itself (an entry carries key material).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    pub name: String,
+    pub kind: EntryKind,
 }
 
 /// `vault_log`'s argument: one page of the version chain, newest first.

@@ -3,7 +3,7 @@
 //! backends sit behind it, chosen at runtime: the hub — the SDK's
 //! `WasmFs`, with all blob crypto inside it — and, inside the Tauri
 //! desktop shell, the local daemon via [`desktop`]. Both speak the same
-//! domain types (`VaultId`, `DirEntry`, `VaultInfo`).
+//! domain types (`VaultId`, `VaultInfo`, listings as [`Row`]s).
 //!
 //! The handle lives in a `RefCell` shared by user actions, autosave, and
 //! the background follow loop. Async methods wait out an in-flight borrow
@@ -14,8 +14,9 @@
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
 
+use zim_core::fs::EntryKind;
 use zim_core::vault::VaultId;
-use zim_wasm::{DirEntry, VaultInfo, WasmFs, BLOB_PENDING};
+use zim_wasm::{VaultInfo, WasmFs, BLOB_PENDING};
 
 use crate::util::{jserr, origin, sleep};
 
@@ -25,6 +26,24 @@ pub mod node;
 pub mod version;
 pub use ipc::is_desktop;
 pub use zim_desktop_ipc::VaultSummary;
+
+/// One listed entry, as the vault page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub name: String,
+    pub kind: EntryKind,
+}
+
+/// `entries` as [`Row`]s, directories first, then by name: the one
+/// listing order, whichever backend listed them.
+pub(crate) fn rows(entries: impl IntoIterator<Item = (String, EntryKind)>) -> Vec<Row> {
+    let mut rows: Vec<Row> = entries
+        .into_iter()
+        .map(|(name, kind)| Row { name, kind })
+        .collect();
+    rows.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
+    rows
+}
 
 /// Why a read came back without bytes.
 pub enum ReadError {
@@ -155,13 +174,13 @@ impl VaultBackend {
     }
 
     #[allow(clippy::await_holding_refcell_ref)] // see module docs
-    pub async fn ls(&self, path: String) -> Result<Vec<DirEntry>, String> {
+    pub async fn ls(&self, path: String) -> Result<Vec<Row>, String> {
         if self.is_desktop {
             return self.desktop_ls(&path).await;
         }
         let guard = self.lock().await;
         let f = guard.as_ref().ok_or("vault not open")?;
-        f.ls(&path).await.map_err(|e| jserr(e.into()))
+        f.ls(&path).await.map(rows).map_err(|e| jserr(e.into()))
     }
 
     #[allow(clippy::await_holding_refcell_ref)] // see module docs

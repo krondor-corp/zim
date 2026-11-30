@@ -12,12 +12,13 @@
 
 use zim_core::fs::AbsPath;
 use zim_core::vault::VaultId;
+use zim_desktop_ipc::Listed;
 use zim_desktop_ipc::{cmd, CommandError, LogPage, VaultPath, Version as LoggedVersion};
-use zim_wasm::{Access, DirEntry, VersionSummary, WasmVersion, BLOB_PENDING};
+use zim_wasm::{Access, VersionSummary, WasmVersion, BLOB_PENDING};
 
-use super::desktop::sort_entries;
 use super::ipc::{call, cat_raw, is_desktop};
 use super::ReadError;
+use super::{rows, Row};
 use crate::util::{jserr, origin};
 
 /// One page of the version chain, newest first, starting at height
@@ -75,16 +76,14 @@ impl Version {
     }
 
     /// List a directory as it was, directories first.
-    pub async fn ls(&self, dir: &str) -> Result<Vec<DirEntry>, String> {
+    pub async fn ls(&self, dir: &str) -> Result<Vec<Row>, String> {
         match self {
-            Self::Hub(v) => v.ls(dir).await.map_err(|e| jserr(e.into())),
+            Self::Hub(v) => v.ls(dir).await.map(rows).map_err(|e| jserr(e.into())),
             Self::Desktop { vault, height } => {
-                let mut entries: Vec<DirEntry> =
-                    call(cmd::VAULT_LS, &at(*vault, dir, Some(*height))?)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                sort_entries(&mut entries);
-                Ok(entries)
+                let listed: Vec<Listed> = call(cmd::VAULT_LS, &at(*vault, dir, Some(*height))?)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(rows(listed.into_iter().map(|l| (l.name, l.kind))))
             }
         }
     }

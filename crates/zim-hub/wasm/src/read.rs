@@ -5,7 +5,7 @@
 
 use wasm_bindgen::prelude::*;
 
-use zim_core::fs::{AbsPath, DirEntry, Entry, EntryKind, Fs};
+use zim_core::fs::{AbsPath, EntryKind, Fs};
 
 use crate::fs::HubBlobStore;
 
@@ -16,28 +16,27 @@ fn abs(path: &str) -> Result<AbsPath, JsError> {
     AbsPath::new(path).ok_or_else(|| JsError::new(&format!("invalid path: {path}")))
 }
 
-/// List a directory, directories first, then by name.
-pub(crate) async fn ls(fs: &Fs<HubBlobStore>, path: &str) -> Result<Vec<DirEntry>, JsError> {
+/// List a directory: each entry's name and kind, by name. Ordering for
+/// display (directories first) is the caller's.
+pub(crate) async fn ls(
+    fs: &Fs<HubBlobStore>,
+    path: &str,
+) -> Result<Vec<(String, EntryKind)>, JsError> {
     let entries = fs
         .ls(&abs(path)?)
         .await
         .map_err(|e| JsError::new(&format!("ls: {e}")))?;
-    let mut entries: Vec<DirEntry> = entries
+    Ok(entries
         .into_iter()
-        .map(|(p, e)| DirEntry {
-            name: p
+        .map(|(p, e)| {
+            let name = p
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
-                .into_owned(),
-            kind: match e {
-                Entry::File { .. } => EntryKind::File,
-                Entry::Dir { .. } => EntryKind::Dir,
-            },
+                .into_owned();
+            (name, e.kind())
         })
-        .collect();
-    entries.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
-    Ok(entries)
+        .collect())
 }
 
 /// Decrypt a file's plaintext. A blob the hub hasn't mirrored yet fails

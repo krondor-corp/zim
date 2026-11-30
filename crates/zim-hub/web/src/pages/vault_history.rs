@@ -16,7 +16,9 @@ use std::rc::Rc;
 use yew::prelude::*;
 use zim_core::vault::VaultId;
 use zim_hub_web::nav::HistoryPage;
-use zim_wasm::{DirEntry, VersionSummary};
+use zim_wasm::VersionSummary;
+
+use crate::backend::Row;
 
 use crate::api::Device;
 use crate::backend::version::{history, Version};
@@ -103,7 +105,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
     // still waiting on the hub.
     let file_seq = use_mut_ref(|| 0u32);
     let dir = use_state(|| "/".to_string());
-    let entries = use_state(|| None::<Vec<DirEntry>>);
+    let entries = use_state(|| None::<Vec<Row>>);
     let preview = use_state(|| None::<OpenFile>);
     // Whether the previewed file is the same revision at the live head
     // (nothing to restore). `None` when the comparison couldn't be made.

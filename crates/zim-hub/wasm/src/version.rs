@@ -26,7 +26,7 @@ use zim_crypto::PublicKey;
 use crate::api::{self, GetLog};
 use crate::fs::{parse_base, session_key, HubBlobStore, HubVaultLog};
 use crate::read;
-use zim_core::fs::DirEntry;
+use zim_core::fs::EntryKind;
 
 type HubVault = Vault<HubBlobStore, HubVaultLog>;
 
@@ -142,8 +142,8 @@ impl WasmVersion {
         })
     }
 
-    /// List a directory as it was, directories first.
-    pub async fn ls(&self, path: &str) -> Result<Vec<DirEntry>, JsError> {
+    /// List a directory as it was: each entry's name and kind.
+    pub async fn ls(&self, path: &str) -> Result<Vec<(String, EntryKind)>, JsError> {
         read::ls(self.vault.fs(), path).await
     }
 }

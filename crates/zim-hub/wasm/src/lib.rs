@@ -146,7 +146,7 @@ pub use fs::{ShareInfo, VaultInfo, WasmFs};
 #[cfg(target_arch = "wasm32")]
 mod read;
 #[cfg(target_arch = "wasm32")]
-pub use read::{DirEntry, EntryKind, BLOB_PENDING};
+pub use read::BLOB_PENDING;
 #[cfg(target_arch = "wasm32")]
 mod version;
 #[cfg(target_arch = "wasm32")]

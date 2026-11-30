@@ -9,8 +9,8 @@ use web_sys::{HtmlInputElement, KeyboardEvent};
 use yew::prelude::*;
 use zim_hub_web::fuzzy;
 
+use zim_core::fs::EntryKind;
 use zim_core::vault::VaultId;
-use zim_wasm::EntryKind;
 
 use crate::api::VaultItem;
 use crate::backend::VaultBackend;

@@ -12,7 +12,9 @@ use yew::prelude::*;
 
 use crate::components::icon::{icon, Icon};
 use crate::components::long_press::{use_long_press, Held};
-use zim_wasm::{DirEntry, EntryKind};
+use zim_core::fs::EntryKind;
+
+use crate::backend::Row;
 
 /// One rendered row. The tree is a FLAT vec — depth is presentation.
 #[derive(Clone, PartialEq)]
@@ -28,7 +30,7 @@ pub struct TreeNode {
 pub async fn build_rows<F, Fut>(ls: F, expanded: &BTreeSet<String>) -> Result<Vec<TreeNode>, String>
 where
     F: Fn(String) -> Fut,
-    Fut: std::future::Future<Output = Result<Vec<DirEntry>, String>>,
+    Fut: std::future::Future<Output = Result<Vec<Row>, String>>,
 {
     walk(&ls, "/", 0, expanded).await
 }
@@ -41,7 +43,7 @@ fn walk<'a, F, Fut>(
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<TreeNode>, String>> + 'a>>
 where
     F: Fn(String) -> Fut,
-    Fut: std::future::Future<Output = Result<Vec<DirEntry>, String>>,
+    Fut: std::future::Future<Output = Result<Vec<Row>, String>>,
 {
     Box::pin(async move {
         let mut rows = Vec::new();

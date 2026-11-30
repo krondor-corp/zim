@@ -28,18 +28,17 @@ pub struct LsResponse {
     pub items: Vec<PathInfo>,
 }
 
+/// One listed entry: a name and a kind, never the [`Entry`] itself
+/// (it carries key material).
+///
+/// [`Entry`]: zim_core::fs::Entry
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PathInfo {
     pub name: String,
     pub kind: EntryKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EntryKind {
-    File,
-    Dir,
-}
+pub use zim_core::fs::EntryKind;
 
 pub async fn handler(
     handle: VaultHandle,
@@ -58,11 +57,7 @@ pub async fn handler(
         .into_iter()
         .map(|(p, entry)| PathInfo {
             name: path_name(&p),
-            kind: if entry.is_dir() {
-                EntryKind::Dir
-            } else {
-                EntryKind::File
-            },
+            kind: entry.kind(),
         })
         .collect();
 

@@ -4,8 +4,8 @@
 
 use std::cell::RefCell;
 
-use zim_api::desktop::{cmd, BootInfo, Peer};
 use zim_api::hub::{Device, DeviceKind};
+use zim_desktop_ipc::{cmd, BootInfo, Peer};
 use zim_did::Did;
 
 use super::ipc::call0;

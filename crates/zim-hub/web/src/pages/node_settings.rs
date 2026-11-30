@@ -6,7 +6,7 @@
 use yew::platform::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
-use zim_api::desktop::Peer;
+use zim_desktop_ipc::Peer;
 use zim_did::Did;
 
 use crate::backend::node::{boot_info, peers};

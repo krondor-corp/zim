@@ -5,8 +5,8 @@
 use tauri::State;
 use zim::daemon::api::v0::vault::log::LogRequest;
 use zim::daemon::api::v0::vault::shares::SharesRequest;
-use zim_api::desktop::{CommandError, LogPage, Share, VaultRef, Version};
 use zim_crypto::PublicKey;
+use zim_desktop_ipc::{CommandError, LogPage, Share, VaultRef, Version};
 use zim_did::Did;
 
 use crate::error::{from_api, CmdResult};

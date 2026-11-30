@@ -12,8 +12,8 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
-use zim_api::desktop::{cmd, BootInfo, CommandError, LoginInfo, LoginStart, PairInfo};
 use zim_api::Url;
+use zim_desktop_ipc::{cmd, BootInfo, CommandError, LoginInfo, LoginStart, PairInfo};
 
 use crate::api::Me;
 use crate::backend::ipc::{call, call0};

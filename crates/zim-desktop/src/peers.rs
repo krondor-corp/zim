@@ -2,7 +2,7 @@
 
 use tauri::State;
 use zim::daemon::api::v0::peers::list::ListRequest;
-use zim_api::desktop::Peer;
+use zim_desktop_ipc::Peer;
 
 use crate::error::{from_api, CmdResult};
 use crate::history::did;

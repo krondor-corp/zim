@@ -7,9 +7,9 @@ use std::time::Duration;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use zim::hub::login::{self, CompleteOptions};
-use zim_api::desktop::{CommandError, LoginInfo, LoginStart, PairInfo};
 use zim_api::Url;
 use zim_crypto::PublicKey;
+use zim_desktop_ipc::{CommandError, LoginInfo, LoginStart, PairInfo};
 
 use crate::error::CmdResult;
 use crate::state::AppState;

@@ -1,7 +1,7 @@
 //! Tauri IPC from the SPA: `invoke` a shell command with typed arguments
 //! and decode its typed result or [`CommandError`].
 //!
-//! The contract is [`zim_api::desktop`]: arguments, results and errors
+//! The contract is [`zim_desktop_ipc`]: arguments, results and errors
 //! are the same Rust types the shell compiles, serialized by serde — no
 //! hand-matched JSON on this side. Mode is detected at runtime
 //! ([`is_desktop`]): Tauri injects `window.__TAURI_INTERNALS__` before any
@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use zim_api::desktop::{cmd, CommandError, VaultPath};
+use zim_desktop_ipc::{cmd, CommandError, VaultPath};
 
 pub(crate) type Result<T> = std::result::Result<T, CommandError>;
 

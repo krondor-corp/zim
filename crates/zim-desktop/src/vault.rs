@@ -1,6 +1,6 @@
 //! Vault commands: each proxies one daemon endpoint through the typed
 //! client — the same requests the CLI sends. Arguments and results are
-//! the shared [`zim_api::desktop`] types. File bytes cross the IPC
+//! the shared [`zim_desktop_ipc`] types. File bytes cross the IPC
 //! boundary raw (`tauri::ipc::Response` out, request body in), never as
 //! JSON number arrays.
 
@@ -15,10 +15,10 @@ use zim::daemon::api::v0::vault::ls::LsRequest;
 use zim::daemon::api::v0::vault::mkdir::MkdirRequest;
 use zim::daemon::api::v0::vault::mv::MvRequest;
 use zim::daemon::api::v0::vault::rm::RmRequest;
-use zim_api::desktop::{
+use zim_core::fs::{AbsPath, DirEntry};
+use zim_desktop_ipc::{
     AddHeaders, CommandError, CreateVault, Head, VaultMove, VaultPath, VaultRef, VaultSummary,
 };
-use zim_core::fs::{AbsPath, DirEntry};
 
 use crate::error::{from_api, CmdResult};
 use crate::state::AppState;

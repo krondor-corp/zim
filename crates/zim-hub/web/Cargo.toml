@@ -63,4 +63,6 @@ zim-did = { path = "../../zim-did" }
 # Shared hub wire types + the typed client (reqwest's wasm/fetch backend).
 # Same `ApiRequest` types the hub server compiles + the CLI calls; the SPA
 # additionally speaks the admin page + browser device-code approval.
-zim-api = { path = "../../zim-api", features = ["hub", "admin", "desktop"] }
+zim-api = { path = "../../zim-api", features = ["hub", "admin"] }
+# The desktop shell's IPC contract (the same build runs in both).
+zim-desktop-ipc = { path = "../../zim-desktop-ipc" }

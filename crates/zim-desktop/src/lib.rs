@@ -23,7 +23,7 @@ mod state;
 mod vault;
 
 use tauri::State;
-use zim_api::desktop::BootInfo;
+use zim_desktop_ipc::BootInfo;
 
 use crate::error::CmdResult;
 use crate::state::AppState;

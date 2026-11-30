@@ -35,6 +35,7 @@ crates/
 ├── zim/           # Daemon binary `zim` + CLI + HTTP API + FUSE mounts (feature `fuse`)
 ├── zim-hub/       # Hub server: ciphertext mirror + did:web identity (+ wasm/ browser SDK, web/ Yew SPA)
 ├── zim-desktop/   # Tauri 2 desktop shell: the hub SPA over the local daemon's HTTP API (excluded from the workspace)
+├── zim-desktop-ipc/ # The desktop shell ↔ SPA IPC contract (Tauri commands, typed args/results); wasm-clean
 ├── zim-e2e/       # E2E harness bin: hermetic daemons + fixtures + convergence verdicts (never published)
 └── zim-ios/       # iOS shell (Tauri 2, own workspace, excluded from `cargo build`): hub SPA in a webview + system-sheet sign-in
 

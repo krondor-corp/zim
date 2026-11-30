@@ -9322,6 +9322,19 @@ dependencies = [
  "zim-cli",
  "zim-core",
  "zim-crypto",
+ "zim-desktop-ipc",
+ "zim-did",
+]
+
+[[package]]
+name = "zim-desktop-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 1.0.69",
+ "url",
+ "zim-core",
+ "zim-crypto",
  "zim-did",
 ]
 

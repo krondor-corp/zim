@@ -10,12 +10,12 @@
 
 use js_sys::{Reflect, Uint8Array};
 use serde::Serialize;
-use zim_api::desktop::{
+use zim_core::fs::{AbsPath, DirEntry, EntryKind};
+use zim_core::vault::VaultId;
+use zim_desktop_ipc::{
     cmd, AddHeaders, CommandError, CreateVault, Head, LogPage, Share, VaultMove, VaultPath,
     VaultRef, VaultSummary, Version,
 };
-use zim_core::fs::{AbsPath, DirEntry, EntryKind};
-use zim_core::vault::VaultId;
 use zim_wasm::{ShareInfo, VaultInfo};
 
 use super::ipc::{call, call0, cat_raw, from_value, invoke_raw, Result};

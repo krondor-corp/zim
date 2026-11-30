@@ -28,7 +28,7 @@ zim-did  -> zim-crypto
 - `zim-peer` owns native storage, iroh transport, synchronization, and service
   lifecycle.
 - `zim` and `zim-hub` compose those libraries into deployable processes.
-- `zim-api`'s `desktop` feature is the shell↔SPA IPC contract (typed arguments, results and one error enum), compiled by both ends.
+- `zim-desktop-ipc` is the shell↔SPA IPC contract (typed arguments, results and one error enum), compiled by both ends. It is its own crate because `zim-api` is only the network (HTTP) contract.
 - `zim-desktop` is a Tauri shell, outside the root workspace. It neither
   bundles nor starts a daemon: it connects to the user's running `zim` daemon for
   `$ZIM_HOME`, refuses versions it can't work with, and proxies vault

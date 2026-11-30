@@ -1,7 +1,7 @@
 //! Conversions into the shared [`CommandError`], so commands can `?`.
 
 use zim::daemon::api::client::ApiError;
-use zim_api::desktop::CommandError;
+use zim_desktop_ipc::CommandError;
 
 pub type CmdResult<T> = Result<T, CommandError>;
 

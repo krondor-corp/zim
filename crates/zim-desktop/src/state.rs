@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 use zim::daemon::api::client::ApiClient;
 use zim::hub::login::PendingLogin;
-use zim_api::desktop::CommandError;
+use zim_desktop_ipc::CommandError;
 
 /// A live link to the daemon, established by `boot`.
 pub struct Session {

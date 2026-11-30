@@ -10,9 +10,9 @@
 //! There is no write here: restoring is a read from a [`Version`] plus a
 //! normal write on the live [`VaultBackend`](super::VaultBackend).
 
-use zim_api::desktop::{cmd, CommandError, LogPage, VaultPath, Version as LoggedVersion};
 use zim_core::fs::AbsPath;
 use zim_core::vault::VaultId;
+use zim_desktop_ipc::{cmd, CommandError, LogPage, VaultPath, Version as LoggedVersion};
 use zim_wasm::{Access, DirEntry, VersionSummary, WasmVersion, BLOB_PENDING};
 
 use super::desktop::sort_entries;

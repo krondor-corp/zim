@@ -24,7 +24,7 @@ pub mod ipc;
 pub mod node;
 pub mod version;
 pub use ipc::is_desktop;
-pub use zim_api::desktop::VaultSummary;
+pub use zim_desktop_ipc::VaultSummary;
 
 /// Why a read came back without bytes.
 pub enum ReadError {

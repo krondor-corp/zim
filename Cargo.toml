@@ -10,6 +10,7 @@ members = [
     "crates/zim-hub",
     "crates/zim-peer",
     "crates/zim-hub/wasm",
+    "crates/zim-desktop-ipc",
 ]
 
 exclude = [

@@ -25,7 +25,7 @@ use zim_core::vault::VaultId;
 use zim_crypto::PublicKey;
 use zim_did::Did;
 
-use crate::Url;
+use url::Url;
 
 /// Command names — the shell registers them, the SPA invokes them.
 pub mod cmd {

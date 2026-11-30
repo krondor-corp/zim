@@ -9,8 +9,8 @@ use zim::context::paths;
 use zim::daemon::api::client::ApiClient;
 use zim::daemon::health::identity::IdentityRequest;
 use zim::version::BuildInfo;
-use zim_api::desktop::{BootInfo, CommandError};
 use zim_crypto::PublicKey;
+use zim_desktop_ipc::{BootInfo, CommandError};
 
 use crate::compat;
 use crate::connect::{connect, ConnectError, Patience};

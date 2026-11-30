@@ -7600,6 +7600,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "zim-desktop-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "url",
+ "zim-core",
+ "zim-crypto",
+ "zim-did",
+]
+
+[[package]]
 name = "zim-did"
 version = "0.1.1"
 dependencies = [

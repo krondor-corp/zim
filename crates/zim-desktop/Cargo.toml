@@ -20,7 +20,8 @@ url = "2.5"
 # The daemon's typed client + the library half of `zim hub login`. The
 # daemon itself is the user's own `zim` install; the app only talks to it.
 zim-cli = { path = "../zim", features = ["hub"] }
-zim-api = { path = "../zim-api", features = ["desktop"] }
+zim-api = { path = "../zim-api" }
+zim-desktop-ipc = { path = "../zim-desktop-ipc" }
 zim-core = { path = "../zim-core" }
 zim-crypto = { path = "../zim-crypto" }
 zim-did = { path = "../zim-did" }

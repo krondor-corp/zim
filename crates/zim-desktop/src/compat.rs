@@ -11,7 +11,7 @@
 //!   major) → allowed; the UI warns that the app is behind.
 
 use zim::version::parse_semver;
-use zim_api::desktop::Incompatibility;
+use zim_desktop_ipc::Incompatibility;
 
 /// `Ok` when the app can talk to a daemon at `daemon`. `None` = the
 /// daemon didn't say.

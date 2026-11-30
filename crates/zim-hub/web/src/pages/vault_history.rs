@@ -14,8 +14,9 @@ use std::rc::Rc;
 
 use yew::prelude::*;
 use zim_core::vault::VaultId;
+use zim_core::vault::VersionSummary;
 use zim_hub_web::nav::HistoryPage;
-use zim_wasm::{VersionSummary, WasmVersion, BLOB_PENDING};
+use zim_wasm::{WasmVersion, BLOB_PENDING};
 
 use crate::api::Device;
 use crate::backend::{rows, Row};

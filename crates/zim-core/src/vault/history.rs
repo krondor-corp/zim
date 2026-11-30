@@ -7,6 +7,8 @@
 
 use serde::Serialize;
 
+use zim_crypto::PublicKey;
+
 use crate::linked_data::Link;
 
 /// One revision in the chain.
@@ -19,4 +21,28 @@ use crate::linked_data::Link;
 pub struct HistoryEntry {
     pub height: u64,
     pub link: Link,
+}
+
+/// Whether a key can read a version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// The key holds a share in the version.
+    Readable,
+    /// It doesn't: a key granted later can't open versions from before
+    /// its grant. Permanent.
+    Sealed,
+    /// The manifest couldn't be fetched. Says nothing about access;
+    /// opening the version again may work.
+    Unavailable,
+}
+
+/// One entry of the version chain, as a front end lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VersionSummary {
+    pub height: u64,
+    pub manifest: Link,
+    /// The key that signed the version; `None` when its manifest couldn't
+    /// be fetched.
+    pub author: Option<PublicKey>,
+    pub access: Access,
 }

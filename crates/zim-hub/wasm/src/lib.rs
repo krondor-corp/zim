@@ -142,7 +142,7 @@ pub use api::{HubClient, LocalKey};
 #[cfg(target_arch = "wasm32")]
 mod fs;
 #[cfg(target_arch = "wasm32")]
-pub use fs::{ShareInfo, VaultInfo, WasmFs};
+pub use fs::WasmFs;
 #[cfg(target_arch = "wasm32")]
 mod read;
 #[cfg(target_arch = "wasm32")]
@@ -150,7 +150,7 @@ pub use read::BLOB_PENDING;
 #[cfg(target_arch = "wasm32")]
 mod version;
 #[cfg(target_arch = "wasm32")]
-pub use version::{Access, VersionSummary, WasmVersion};
+pub use version::WasmVersion;
 
 // ---------------------------------------------------------------------------
 // Device model / JWT auth (T-017 / T-017b)

@@ -193,6 +193,19 @@ impl Share {
     }
 }
 
+/// A [`Share`] as a front end lists it: who holds it, under which key,
+/// and through which host. Nothing sealed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShareInfo {
+    /// The key the vault secret is sealed to.
+    pub key: PublicKey,
+    /// Who holds it.
+    pub identity: Did,
+    /// The host announces route through, when the holder isn't dialed
+    /// directly (a browser key reached through its hub).
+    pub via: Option<Did>,
+}
+
 /// The set of peers who can decrypt the vault: a map from each peer's
 /// [`PublicKey`] to the [`Share`] that grants them access.
 ///

@@ -24,7 +24,7 @@ pub mod log;
 mod tests;
 
 pub use error::VaultError;
-pub use history::HistoryEntry;
+pub use history::{Access, HistoryEntry, VersionSummary};
 pub use id::VaultId;
 pub use log::{Head, VaultLog, VaultLogError};
 
@@ -32,7 +32,7 @@ use zim_crypto::{EntryRatchet, PrivateKey, PublicKey, RatchetShare};
 use zim_did::Did;
 
 use crate::blobs::BlobStore;
-use crate::fs::{Fs, Manifest, Share, ShareError};
+use crate::fs::{Fs, Manifest, Share, ShareError, ShareInfo};
 use crate::linked_data::Link;
 
 /// Versioned, encrypted file tree bound to a single UUID.
@@ -57,6 +57,20 @@ pub struct Vault<B: BlobStore, L: VaultLog> {
     root_ratchet: EntryRatchet,
     fs: Fs<B>,
     log: L,
+}
+
+/// A [`Vault`]'s manifest header and shareholders, as a front end shows
+/// them (see [`Vault::info`]). Plaintext only: no key material.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VaultInfo {
+    pub id: VaultId,
+    pub name: String,
+    pub height: u64,
+    /// The manifest this view was read from.
+    pub manifest: Link,
+    /// The key that signed that manifest.
+    pub author: PublicKey,
+    pub shares: Vec<ShareInfo>,
 }
 
 impl<B: BlobStore, L: VaultLog> Vault<B, L> {
@@ -272,6 +286,27 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
 
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
+    }
+
+    /// The open manifest's header and shareholders.
+    pub fn info(&self) -> VaultInfo {
+        let manifest = &self.manifest;
+        VaultInfo {
+            id: self.id,
+            name: manifest.name().to_string(),
+            height: manifest.height(),
+            manifest: self.manifest_link.clone(),
+            author: *manifest.author(),
+            shares: manifest
+                .shares()
+                .iter()
+                .map(|(key, share)| ShareInfo {
+                    key: *key,
+                    identity: share.identity().clone(),
+                    via: share.via().cloned(),
+                })
+                .collect(),
+        }
     }
 
     /// The link of the currently persisted manifest blob.

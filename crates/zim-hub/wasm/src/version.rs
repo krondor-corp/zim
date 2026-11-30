@@ -4,7 +4,7 @@
 //! Every manifest pins its whole tree, so the historical head at a height
 //! fully reconstructs that version. Decryption uses this browser's share
 //! in *that* manifest: versions from before the key was granted don't
-//! carry one and fail to open (see [`Access::Sealed`]).
+//! carry one and fail to open (see [`Access::Sealed`](zim_core::vault::Access::Sealed)).
 //!
 //! Exposes reads only — there is no `save`, so a historical handle can
 //! never chain a new head off a stale version. Restoring is a `cat` here
@@ -19,9 +19,7 @@ use wasm_bindgen::prelude::*;
 
 use zim_core::blobs::BlobStore;
 use zim_core::fs::{AbsPath, FsError, Manifest};
-use zim_core::linked_data::Link;
-use zim_core::vault::{Vault, VaultId, VaultLog};
-use zim_crypto::PublicKey;
+use zim_core::vault::{Access, Vault, VaultId, VaultLog, VersionSummary};
 
 use crate::api::{self, GetLog};
 use crate::fs::{parse_base, session_key, HubBlobStore, HubVaultLog};
@@ -36,30 +34,6 @@ pub struct WasmVersion {
     /// The hub's current head, opened on demand to answer "has this file
     /// changed since?". Reopened only when the head moves.
     live: RefCell<Option<HubVault>>,
-}
-
-/// Whether this browser's key can read a version.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Access {
-    /// This browser's key holds a share in the version.
-    Readable,
-    /// It doesn't: a key granted later can't open versions from before
-    /// its grant. Permanent.
-    Sealed,
-    /// The manifest couldn't be fetched (network, hub hiccup). Says
-    /// nothing about access; opening the version again may work.
-    Unavailable,
-}
-
-/// One entry of the version chain.
-#[derive(Clone, Debug, PartialEq)]
-pub struct VersionSummary {
-    pub height: u64,
-    pub manifest: Link,
-    /// The key that signed the version; `None` when its manifest couldn't
-    /// be fetched.
-    pub author: Option<PublicKey>,
-    pub access: Access,
 }
 
 // Rust-only surface: the SPA links this crate directly, so these hand it

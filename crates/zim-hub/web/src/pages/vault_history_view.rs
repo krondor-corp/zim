@@ -5,8 +5,8 @@
 
 use yew::prelude::*;
 use zim_core::fs::EntryKind;
+use zim_core::vault::{Access, VersionSummary};
 use zim_crypto::PublicKey;
-use zim_wasm::{Access, VersionSummary};
 
 use crate::backend::Row;
 

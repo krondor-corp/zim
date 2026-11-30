@@ -14,7 +14,8 @@ use std::rc::Rc;
 
 use zim_core::fs::EntryKind;
 use zim_core::vault::VaultId;
-use zim_wasm::{VaultInfo, WasmFs, BLOB_PENDING};
+use zim_core::vault::VaultInfo;
+use zim_wasm::{WasmFs, BLOB_PENDING};
 
 use crate::util::{jserr, origin, sleep};
 

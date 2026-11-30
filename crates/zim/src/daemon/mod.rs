@@ -57,6 +57,9 @@ pub async fn run_api(
         .nest("/_status", health::router(state.clone()))
         .nest("/api", api::router(state.clone()))
         .fallback(handlers::not_found::handler)
+        // axum's extractors (`Json`) carry their own 2 MB default, which
+        // would win over the cap below; lift it so this one applies.
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_UPLOAD_SIZE_BYTES))
         .layer(tower_http::limit::RequestBodyLimitLayer::new(
             MAX_UPLOAD_SIZE_BYTES,
         ))

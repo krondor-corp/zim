@@ -4,8 +4,11 @@
 //! [`HistoryView`](super::vault_history::HistoryView).
 
 use yew::prelude::*;
+use zim_core::fs::EntryKind;
 use zim_crypto::PublicKey;
-use zim_wasm::{Access, DirEntry, EntryKind, VersionSummary};
+use zim_wasm::{Access, VersionSummary};
+
+use crate::backend::Row;
 
 use crate::api::Device;
 use crate::components::icon::{icon, Icon};
@@ -80,7 +83,7 @@ pub(crate) fn version_row(
 
 pub(crate) fn tree_list(
     dir: &str,
-    entries: Option<&Vec<DirEntry>>,
+    entries: Option<&Vec<Row>>,
     active: Option<&str>,
     browse: &Callback<String>,
     open_file: &Callback<String>,

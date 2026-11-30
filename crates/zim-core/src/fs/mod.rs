@@ -56,7 +56,7 @@ pub use crdt::{
     conflicts_with_mv_source, operations_conflict, Conflict, ConflictFile, ConflictResolver,
     MergeResult, Op, OpId, OpKind, OpsLog, Resolution, ResolvedConflict,
 };
-pub use entry::{Dir, Entry};
+pub use entry::{Dir, Entry, EntryKind};
 pub use fs_inner::{Fs, FsError, FsInner};
 pub use manifest::{Manifest, ManifestError};
 pub use pins::Pins;

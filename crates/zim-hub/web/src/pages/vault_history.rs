@@ -15,9 +15,10 @@ use std::rc::Rc;
 use yew::prelude::*;
 use zim_core::vault::VaultId;
 use zim_hub_web::nav::HistoryPage;
-use zim_wasm::{DirEntry, VersionSummary, WasmVersion, BLOB_PENDING};
+use zim_wasm::{VersionSummary, WasmVersion, BLOB_PENDING};
 
 use crate::api::Device;
+use crate::backend::{rows, Row};
 use crate::pages::vault_editor::OpenFile;
 use crate::pages::vault_file::{
     digest, guess_mime, is_textual, object_url, SYNC_RETRIES, SYNC_RETRY_MS,
@@ -86,8 +87,8 @@ async fn cat_synced(
     ))
 }
 
-async fn ls(v: &WasmVersion, dir: &str) -> Result<Vec<DirEntry>, String> {
-    v.ls(dir).await.map_err(|e| jserr(e.into()))
+async fn ls(v: &WasmVersion, dir: &str) -> Result<Vec<Row>, String> {
+    v.ls(dir).await.map(rows).map_err(|e| jserr(e.into()))
 }
 
 #[function_component(HistoryView)]
@@ -104,7 +105,7 @@ pub fn history_view(props: &HistoryProps) -> Html {
     // still waiting on the hub.
     let file_seq = use_mut_ref(|| 0u32);
     let dir = use_state(|| "/".to_string());
-    let entries = use_state(|| None::<Vec<DirEntry>>);
+    let entries = use_state(|| None::<Vec<Row>>);
     let preview = use_state(|| None::<OpenFile>);
     // Whether the previewed file is the same revision at the live head
     // (nothing to restore). `None` when the comparison couldn't be made.

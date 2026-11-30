@@ -25,8 +25,9 @@ use zim_crypto::PublicKey;
 use zim_did::Did;
 
 use crate::api::{self, GetBlob, GetHead, GetLog, PostHead, PutBlob};
-use crate::read::{self, DirEntry};
+use crate::read;
 use crate::SESSION_KEY;
+use zim_core::fs::EntryKind;
 
 fn blob_err(e: String) -> BlobError {
     BlobError::Store(anyhow::anyhow!(e))
@@ -305,8 +306,8 @@ impl WasmFs {
         }
     }
 
-    /// List a directory, directories first.
-    pub async fn ls(&self, path: &str) -> Result<Vec<DirEntry>, JsError> {
+    /// List a directory: each entry's name and kind.
+    pub async fn ls(&self, path: &str) -> Result<Vec<(String, EntryKind)>, JsError> {
         read::ls(self.vault.fs(), path).await
     }
 }

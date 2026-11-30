@@ -26,6 +26,15 @@ use super::maybe_mime::MaybeMime;
 type Metadata = BTreeMap<String, LinkedData>;
 type MaybeMetadata = Option<Metadata>;
 
+/// An [`Entry`]'s kind with none of its payload (see [`Entry::kind`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    // Declared first so sorting by kind lists directories before files.
+    Dir,
+    File,
+}
+
 /// A directory entry — what a [`Dir`] holds in its children map.
 ///
 /// Each variant carries everything needed to fetch and decrypt the data
@@ -199,6 +208,16 @@ impl Entry {
         if let Entry::File { metadata, .. } = self {
             let m = metadata.get_or_insert_with(BTreeMap::new);
             m.insert(key, value);
+        }
+    }
+
+    /// Which kind of entry this is, without its payload — for listings
+    /// that cross a boundary an [`Entry`] mustn't (a file's `ratchet` is
+    /// key material).
+    pub fn kind(&self) -> EntryKind {
+        match self {
+            Entry::Dir { .. } => EntryKind::Dir,
+            Entry::File { .. } => EntryKind::File,
         }
     }
 

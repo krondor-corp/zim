@@ -287,9 +287,9 @@ with a development team.
 
 Every push to `main` that isn't iOS-only builds
 `ghcr.io/krondor-corp/zim-hub:sha-<short>` (`images.yml`), then sends a
-`zim-hub-image` repository_dispatch to the private krondor-corp/zim-iac repo.
-There, *Hub image* pins the tag in a `deploy(hub): sha-…` PR; merging that PR
-runs *Deploy hub* (Kamal, via confit with a 1Password service account). See
-zim-iac's `docs/setup.md` ("Automated hub deploys"). The dispatch token is
-`ZIM_IAC_DISPATCH_TOKEN` if set, else `RELEASE_PAT`; without access it only
-warns, and a deploy can be pinned by hand from zim-iac's Actions.
+`zim-hub-image` repository_dispatch to the private krondor-corp/zim-iac repo
+(`ZIM_IAC_DISPATCH_TOKEN`, a fine-grained PAT on zim-iac only). There, *Hub
+image* commits the tag as the pin on its main and runs *Deploy hub* (Kamal, via
+confit with a 1Password service account): merge to zim → live in roughly
+10–15 minutes, no further step. Roll back by running *Hub image* by hand with
+an older `sha-…`. See zim-iac's `docs/setup.md` ("Automated hub deploys").

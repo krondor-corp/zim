@@ -266,6 +266,29 @@ Use `is_*` and `can_*` naming for boolean queries (these go in the getters secti
 - `can_*` - checks capability (`can_decrypt`, `can_write`)
 - `has_*` - checks presence (`has_share`, `has_previous`)
 
+### Views Live Next to Their Type
+
+A view of a type is a smaller struct a front end, listing or wire uses in place of the whole thing, such as `VaultInfo`, `ShareInfo`, `VersionSummary` or `EntryKind`. Define it in the same module as the type it views, and build it with a method on that type. Never put views in a module of their own (`info.rs`, `types.rs`, `summary.rs`):
+
+```rust
+// vault/mod.rs
+pub struct Vault<B, L> { .. }
+pub struct VaultInfo { .. }            // right below Vault
+impl<B, L> Vault<B, L> {
+    pub fn info(&self) -> VaultInfo { .. }
+}
+
+// fs/share.rs
+pub struct Share { .. }
+pub struct ShareInfo { .. }            // right below Share
+
+// fs/entry.rs
+pub enum Entry { .. }
+pub enum EntryKind { Dir, File }       // with Entry::kind()
+```
+
+Before adding a view, reuse an existing type that already has the shape. For example, the UI shows the hub's `VaultItem` as-is. If you do need a new type, define it once where every consumer can see it, so nobody has to convert between copies.
+
 ---
 
 ## Testing Patterns

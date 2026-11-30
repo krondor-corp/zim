@@ -3,8 +3,9 @@
 
 use yew::prelude::*;
 
+use zim_core::fs::ShareInfo;
+use zim_core::vault::VaultInfo;
 use zim_crypto::PublicKey;
-use zim_wasm::{ShareInfo, VaultInfo};
 
 use crate::api::{Device, DeviceKind};
 

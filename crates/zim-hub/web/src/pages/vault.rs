@@ -14,7 +14,7 @@ use yew_router::prelude::*;
 use zim_hub_web::save_queue::SaveQueue;
 
 use zim_core::vault::VaultId;
-use zim_wasm::VaultInfo;
+use zim_core::vault::VaultInfo;
 
 use crate::api::{fetch_devices, fetch_me, fetch_vaults, Device, VaultItem};
 use crate::backend::{BackendState, ReadError, VaultBackend};

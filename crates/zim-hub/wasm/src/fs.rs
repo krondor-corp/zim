@@ -20,9 +20,7 @@ use wasm_bindgen::prelude::*;
 use zim_core::blobs::{BlobError, BlobStore};
 use zim_core::linked_data::{Hash, Link};
 use zim_core::vault::log::{Head, VaultLog, VaultLogError};
-use zim_core::vault::{Vault, VaultId};
-use zim_crypto::PublicKey;
-use zim_did::Did;
+use zim_core::vault::{Vault, VaultId, VaultInfo};
 
 use crate::api::{self, GetBlob, GetHead, GetLog, PostHead, PutBlob};
 use crate::read;
@@ -236,31 +234,6 @@ pub(crate) fn parse_base(hub_base: &str) -> Result<Url, JsError> {
         .map_err(|e| JsError::new(&format!("invalid hub url: {e}")))
 }
 
-/// The open vault's manifest header and shareholders.
-#[derive(Clone, Debug, PartialEq)]
-pub struct VaultInfo {
-    pub id: VaultId,
-    pub name: String,
-    pub height: u64,
-    /// The manifest this view was read from.
-    pub manifest: Link,
-    /// The key that signed that manifest.
-    pub author: PublicKey,
-    pub shares: Vec<ShareInfo>,
-}
-
-/// One shareholder of a vault.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ShareInfo {
-    /// The key the vault secret is sealed to.
-    pub key: PublicKey,
-    /// Who holds it.
-    pub identity: Did,
-    /// The host announces route through, when the holder isn't dialed
-    /// directly (a browser key reached through its hub).
-    pub via: Option<Did>,
-}
-
 // Rust-only surface: the SPA links this crate directly, so these hand it
 // typed values instead of JSON for JS.
 impl WasmFs {
@@ -287,23 +260,7 @@ impl WasmFs {
 
     /// The open manifest's header and shareholders. No network.
     pub fn info(&self) -> VaultInfo {
-        let manifest = self.vault.manifest();
-        VaultInfo {
-            id: self.vault.id(),
-            name: manifest.name().to_string(),
-            height: manifest.height(),
-            manifest: self.vault.manifest_link().clone(),
-            author: *manifest.author(),
-            shares: manifest
-                .shares()
-                .iter()
-                .map(|(key, share)| ShareInfo {
-                    key: *key,
-                    identity: share.identity().clone(),
-                    via: share.via().cloned(),
-                })
-                .collect(),
-        }
+        self.vault.info()
     }
 
     /// List a directory: each entry's name and kind.

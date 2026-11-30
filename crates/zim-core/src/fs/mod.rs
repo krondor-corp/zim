@@ -60,4 +60,4 @@ pub use entry::{Dir, Entry, EntryKind};
 pub use fs_inner::{Fs, FsError, FsInner};
 pub use manifest::{Manifest, ManifestError};
 pub use pins::Pins;
-pub use share::{Share, ShareError, Shares};
+pub use share::{Share, ShareError, ShareInfo, Shares};

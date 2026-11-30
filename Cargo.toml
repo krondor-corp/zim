@@ -13,7 +13,9 @@ members = [
 ]
 
 exclude = [
-    # wasm32-only Yew app, built by Trunk (not the host `cargo build --workspace`).
+    # The Yew web UI (library) and the hub's app around it (wasm32 binary,
+    # built by Trunk) — not the host `cargo build --workspace`.
+    "crates/zim-web",
     "crates/zim-hub/web",
     # Tauri iOS shell around the hosted hub SPA; built with `cargo tauri ios`.
     "crates/zim-ios",

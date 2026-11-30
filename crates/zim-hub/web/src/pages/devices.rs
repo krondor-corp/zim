@@ -9,8 +9,8 @@ use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
 use crate::api::{delete_device, fetch_devices, fetch_me, Device, DeviceKind};
-use crate::components::copy_button;
-use crate::components::dialog::ConfirmDialog;
+use zim_web::components::copy_button;
+use zim_web::components::dialog::ConfirmDialog;
 
 #[function_component(Devices)]
 pub fn devices() -> Html {

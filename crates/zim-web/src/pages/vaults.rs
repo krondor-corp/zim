@@ -7,20 +7,17 @@ use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-use crate::api::{fetch_vaults, VaultItem};
+use zim_api::hub::VaultItem;
+
+use crate::backend::use_backend;
 use crate::components::dialog::PromptDialog;
 use crate::pages::vault::short_id;
 use crate::pages::workspace::{create_vault, last_vault};
 use crate::routes::Route;
 
-#[derive(Properties, PartialEq)]
-pub struct Props {
-    /// The signed-in user's id — new vaults are shared with all their devices.
-    pub user_id: String,
-}
-
 #[function_component(Vaults)]
-pub fn vaults(props: &Props) -> Html {
+pub fn vaults() -> Html {
+    let backend = use_backend();
     let error = use_state(String::new);
     // None = still loading.
     let list = use_state(|| None::<Vec<VaultItem>>);
@@ -29,9 +26,10 @@ pub fn vaults(props: &Props) -> Html {
     {
         let list = list.clone();
         let error = error.clone();
+        let backend = backend.clone();
         use_effect_with((), move |_| {
             spawn_local(async move {
-                match fetch_vaults().await {
+                match backend.vaults().await {
                     Ok(v) => list.set(Some(v)),
                     Err(e) => {
                         error.set(e);
@@ -50,7 +48,7 @@ pub fn vaults(props: &Props) -> Html {
     };
     let dialog_html = if *show_dialog {
         let show_dialog = show_dialog.clone();
-        let user_id = props.user_id.clone();
+        let backend = backend.clone();
         let error = error.clone();
         html! {
             <PromptDialog title="New vault" label="Name"
@@ -58,7 +56,7 @@ pub fn vaults(props: &Props) -> Html {
                 on_submit={Callback::from(move |name: String| {
                     show_dialog.set(false);
                     let error = error.clone();
-                    create_vault(name, user_id.clone(), navigator.clone(),
+                    create_vault(name, backend.clone(), navigator.clone(),
                         Callback::from(move |e: String| error.set(e)));
                 })} />
         }

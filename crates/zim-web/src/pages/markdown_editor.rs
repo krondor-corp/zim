@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
-use zim_hub_web::markdown::is_edit;
+use crate::markdown::is_edit;
 
 use crate::pages::vault_editor::EditorProps;
 

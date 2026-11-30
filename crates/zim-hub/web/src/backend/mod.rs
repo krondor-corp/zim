@@ -1,168 +1,168 @@
-//! The vault page's storage seam: every read and write the editor makes
-//! goes through [`VaultBackend`], never a `WasmFs` directly. Today the
-//! only backend is the hub — the SDK's `WasmFs`, with all blob crypto
-//! inside it.
+//! The hub's [`Backend`]: vaults through the SDK (`WasmFs` /
+//! `WasmVersion`), with all blob crypto inside it, and the account's
+//! vault list and devices through the hub's JSON API.
 //!
-//! The handle lives in a `RefCell` shared by user actions, autosave, and
-//! the background follow loop. Async methods wait out an in-flight borrow
-//! ([`lock`], [`lock_mut`]) instead of panicking on it, and hold their
-//! borrow across the SDK's awaits on purpose: that is what serializes
-//! writes against each other and against reads.
+//! An open [`WasmFs`] needs `&mut` to refresh and save, so [`HubVault`]
+//! keeps it in a `RefCell`. Calls wait out an in-flight borrow
+//! ([`HubVault::lock`], [`HubVault::lock_mut`]) instead of panicking on
+//! it, and hold their borrow across the SDK's awaits on purpose: that is
+//! what serializes writes against each other and against reads.
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
 
+use async_trait::async_trait;
+use zim_api::hub::{Device, Me, VaultItem};
 use zim_core::fs::EntryKind;
-use zim_core::vault::VaultId;
-use zim_core::vault::VaultInfo;
-use zim_wasm::{WasmFs, BLOB_PENDING};
+use zim_core::vault::{VaultId, VaultInfo, VersionSummary};
+use zim_wasm::{WasmFs, WasmVersion, BLOB_PENDING};
+use zim_web::backend::{Backend, OpenVault, ReadError, Version};
+use zim_web::util::{jserr, sleep};
 
-use crate::util::{jserr, origin, sleep};
+use crate::api;
+use crate::util::origin;
 
-/// One listed entry, as the vault page shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Row {
-    pub name: String,
-    pub kind: EntryKind,
+/// The signed-in account's vaults on this hub.
+pub struct HubBackend {
+    /// New vaults are shared with all of this user's devices.
+    user_id: String,
+    /// The account `did:web` the web key is (empty from an older hub).
+    did: String,
 }
 
-/// `entries` as [`Row`]s, directories first, then by name: the one
-/// listing order, wherever they were listed.
-pub(crate) fn rows(entries: impl IntoIterator<Item = (String, EntryKind)>) -> Vec<Row> {
-    let mut rows: Vec<Row> = entries
-        .into_iter()
-        .map(|(name, kind)| Row { name, kind })
-        .collect();
-    rows.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
-    rows
-}
-
-/// Why a read came back without bytes.
-pub enum ReadError {
-    /// The tree names a blob the hub hasn't mirrored yet — another
-    /// device just wrote it. Retry shortly; don't show an empty file.
-    Pending,
-    Failed(String),
-}
-
-/// What the handle is doing right now, without waiting on it.
-#[derive(Clone, Copy, PartialEq)]
-pub enum BackendState {
-    /// No vault open yet.
-    Closed,
-    /// A vault is open and nothing holds it.
-    Idle,
-    /// A task holds the open vault across an await.
-    Busy,
-}
-
-/// The open vault, shared by every task on the page.
-#[derive(Clone, Default)]
-pub struct VaultBackend {
-    fs: Rc<RefCell<Option<WasmFs>>>,
-}
-
-impl PartialEq for VaultBackend {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.fs, &other.fs)
-    }
-}
-
-/// How long [`lock`]/[`lock_mut`] wait before re-trying a busy handle.
-const LOCK_RETRY_MS: i32 = 25;
-
-impl VaultBackend {
-    pub fn state(&self) -> BackendState {
-        match self.fs.try_borrow() {
-            Ok(g) if g.is_some() => BackendState::Idle,
-            Ok(_) => BackendState::Closed,
-            Err(_) => BackendState::Busy,
+impl HubBackend {
+    pub fn new(me: &Me) -> Self {
+        Self {
+            user_id: me.user_id.clone(),
+            did: me.did.clone(),
         }
     }
+}
 
-    /// Open `vault_id`, replacing whichever vault was open.
-    pub async fn open(&self, id: VaultId) -> Result<(), String> {
-        let opened = WasmFs::open(id, &origin())
+#[async_trait(?Send)]
+impl Backend for HubBackend {
+    async fn vaults(&self) -> Result<Vec<VaultItem>, String> {
+        api::fetch_vaults().await
+    }
+
+    async fn create_vault(&self, name: String) -> Result<VaultId, String> {
+        let fs = WasmFs::init(name, origin(), self.user_id.clone())
             .await
             .map_err(|e| jserr(e.into()))?;
-        *self.lock_mut().await = Some(opened);
-        Ok(())
+        Ok(fs.id())
     }
 
-    /// The open vault's manifest metadata (synchronous — no network).
-    /// `None` while closed or busy.
-    pub fn meta(&self) -> Option<VaultInfo> {
-        let guard = self.fs.try_borrow().ok()?;
-        Some(guard.as_ref()?.info())
+    async fn devices(&self) -> Result<Vec<Device>, String> {
+        api::fetch_devices().await
+    }
+
+    async fn own_did(&self) -> Option<String> {
+        (!self.did.is_empty()).then(|| self.did.clone())
+    }
+
+    async fn open(&self, id: VaultId) -> Result<Rc<dyn OpenVault>, String> {
+        let fs = WasmFs::open(id, &origin())
+            .await
+            .map_err(|e| jserr(e.into()))?;
+        Ok(Rc::new(HubVault(RefCell::new(fs))))
+    }
+
+    async fn history(
+        &self,
+        id: VaultId,
+        from: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<VersionSummary>, String> {
+        WasmVersion::history(id, &origin(), from, limit)
+            .await
+            .map_err(|e| jserr(e.into()))
+    }
+
+    async fn version(&self, id: VaultId, height: u64) -> Result<Rc<dyn Version>, String> {
+        let v = WasmVersion::open(id, height, &origin())
+            .await
+            .map_err(|e| jserr(e.into()))?;
+        Ok(Rc::new(HubVersion(v)))
+    }
+}
+
+/// A content read's failure: the blob not mirrored yet, or anything else.
+fn read_error(e: wasm_bindgen::JsValue) -> ReadError {
+    if js_sys::Error::from(e.clone()).name() == BLOB_PENDING {
+        ReadError::Pending
+    } else {
+        ReadError::Failed(jserr(e))
+    }
+}
+
+/// How long [`HubVault::lock`]/[`HubVault::lock_mut`] wait before
+/// re-trying a busy handle.
+const LOCK_RETRY_MS: i32 = 25;
+
+/// An open vault, mirrored by the hub.
+struct HubVault(RefCell<WasmFs>);
+
+#[async_trait(?Send)]
+impl OpenVault for HubVault {
+    fn busy(&self) -> bool {
+        self.0.try_borrow().is_err()
+    }
+
+    fn info(&self) -> Option<VaultInfo> {
+        Some(self.0.try_borrow().ok()?.info())
     }
 
     #[allow(clippy::await_holding_refcell_ref)] // see module docs
-    pub async fn ls(&self, path: String) -> Result<Vec<Row>, String> {
-        let guard = self.lock().await;
-        let f = guard.as_ref().ok_or("vault not open")?;
-        f.ls(&path).await.map(rows).map_err(|e| jserr(e.into()))
+    async fn ls(&self, path: &str) -> Result<Vec<(String, EntryKind)>, String> {
+        let fs = self.lock().await;
+        fs.ls(path).await.map_err(|e| jserr(e.into()))
     }
 
     #[allow(clippy::await_holding_refcell_ref)] // see module docs
-    pub async fn cat(&self, path: String) -> Result<Vec<u8>, ReadError> {
-        let guard = self.lock().await;
-        let f = guard
-            .as_ref()
-            .ok_or_else(|| ReadError::Failed("vault not open".into()))?;
-        f.cat(path).await.map_err(|e| {
-            if js_sys::Error::from(e.clone()).name() == BLOB_PENDING {
-                ReadError::Pending
-            } else {
-                ReadError::Failed(jserr(e))
-            }
-        })
+    async fn cat(&self, path: &str) -> Result<Vec<u8>, ReadError> {
+        let fs = self.lock().await;
+        fs.cat(path.to_string()).await.map_err(read_error)
     }
 
-    /// Sync to the hub's head if another device advanced it; `true` when
-    /// the tree changed. Best-effort: a failed refresh (offline,
-    /// transient) keeps the current view rather than breaking navigation.
     #[allow(clippy::await_holding_refcell_ref)] // see module docs
-    pub async fn refresh(&self) -> bool {
-        let mut guard = self.lock_mut().await;
-        match guard.as_mut() {
-            Some(f) => f.refresh().await.unwrap_or(false),
-            None => false,
-        }
+    async fn refresh(&self) -> bool {
+        self.lock_mut().await.refresh().await.unwrap_or(false)
     }
 
-    /// Write `bytes` at `path` (create or replace) as a new version.
-    pub async fn write(&self, path: String, bytes: Vec<u8>) -> Result<(), String> {
+    async fn write(&self, path: &str, bytes: Vec<u8>) -> Result<(), String> {
         self.save_with_retry(async |f: &mut WasmFs| {
-            f.add_file(path.clone(), bytes.clone())
+            f.add_file(path.to_string(), bytes.clone())
                 .await
                 .map_err(|e| jserr(e.into()))
         })
         .await
     }
 
-    pub async fn mkdir(&self, path: String) -> Result<(), String> {
+    async fn mkdir(&self, path: &str) -> Result<(), String> {
         self.save_with_retry(async |f: &mut WasmFs| {
-            f.mkdir(path.clone()).await.map_err(|e| jserr(e.into()))
+            f.mkdir(path.to_string()).await.map_err(|e| jserr(e.into()))
         })
         .await
     }
 
-    pub async fn rm(&self, path: String) -> Result<(), String> {
+    async fn rm(&self, path: &str) -> Result<(), String> {
         self.save_with_retry(async |f: &mut WasmFs| {
-            f.rm(path.clone()).await.map_err(|e| jserr(e.into()))
+            f.rm(path.to_string()).await.map_err(|e| jserr(e.into()))
         })
         .await
     }
 
-    pub async fn mv(&self, from: String, to: String) -> Result<(), String> {
+    async fn mv(&self, from: &str, to: &str) -> Result<(), String> {
         self.save_with_retry(async |f: &mut WasmFs| {
-            f.mv(from.clone(), to.clone())
+            f.mv(from.to_string(), to.to_string())
                 .await
                 .map_err(|e| jserr(e.into()))
         })
         .await
     }
+}
 
+impl HubVault {
     /// Run `op` + save; on a head conflict (another device wrote since we
     /// loaded — the hub answers 409), fast-forward and replay once.
     #[allow(clippy::await_holding_refcell_ref)] // see module docs
@@ -170,9 +170,8 @@ impl VaultBackend {
     where
         F: for<'a> AsyncFn(&'a mut WasmFs) -> Result<(), String>,
     {
-        let mut guard = self.lock_mut().await;
-        let f = guard.as_mut().ok_or("vault not open")?;
-        op(f).await?;
+        let mut f = self.lock_mut().await;
+        op(&mut f).await?;
         match f.save().await {
             Ok(_) => Ok(()),
             Err(e) => {
@@ -181,18 +180,18 @@ impl VaultBackend {
                     return Err(msg);
                 }
                 f.refresh().await.map_err(|e| jserr(e.into()))?;
-                op(f).await?;
+                op(&mut f).await?;
                 f.save().await.map_err(|e| jserr(e.into()))?;
                 Ok(())
             }
         }
     }
 
-    /// Borrow the handle, waiting while another task holds it mutably
+    /// Borrow the handle, waiting while another call holds it mutably
     /// across an await (a save, or the follow loop's refresh).
-    async fn lock(&self) -> Ref<'_, Option<WasmFs>> {
+    async fn lock(&self) -> Ref<'_, WasmFs> {
         loop {
-            if let Ok(guard) = self.fs.try_borrow() {
+            if let Ok(guard) = self.0.try_borrow() {
                 return guard;
             }
             sleep(LOCK_RETRY_MS).await;
@@ -200,12 +199,33 @@ impl VaultBackend {
     }
 
     /// Mutably borrow the handle, waiting out any in-flight borrow.
-    async fn lock_mut(&self) -> RefMut<'_, Option<WasmFs>> {
+    async fn lock_mut(&self) -> RefMut<'_, WasmFs> {
         loop {
-            if let Ok(guard) = self.fs.try_borrow_mut() {
+            if let Ok(guard) = self.0.try_borrow_mut() {
                 return guard;
             }
             sleep(LOCK_RETRY_MS).await;
         }
+    }
+}
+
+/// A vault as it was, read with this browser's share in that version.
+struct HubVersion(WasmVersion);
+
+#[async_trait(?Send)]
+impl Version for HubVersion {
+    async fn ls(&self, path: &str) -> Result<Vec<(String, EntryKind)>, String> {
+        self.0.ls(path).await.map_err(|e| jserr(e.into()))
+    }
+
+    async fn cat(&self, path: &str) -> Result<Vec<u8>, ReadError> {
+        self.0.cat(path.to_string()).await.map_err(read_error)
+    }
+
+    async fn is_unchanged(&self, path: &str) -> Result<bool, String> {
+        self.0
+            .is_unchanged(path.to_string())
+            .await
+            .map_err(|e| jserr(e.into()))
     }
 }

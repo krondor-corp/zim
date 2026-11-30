@@ -8,7 +8,7 @@
 
 use yew::prelude::*;
 
-use zim_hub_web::markdown::is_markdown;
+use crate::markdown::is_markdown;
 
 use crate::pages::markdown_editor::MarkdownEditor;
 

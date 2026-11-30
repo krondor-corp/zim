@@ -1,0 +1,3 @@
+/target/
+# A library: the app that links it (zim-hub/web) pins versions in its lockfile.
+/Cargo.lock

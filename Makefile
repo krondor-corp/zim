@@ -23,7 +23,7 @@ help: ## Show this help message
 	@echo ''
 	@echo 'Build / test:'
 	@echo '  build          cargo build --workspace'
-	@echo '  build-web      Build the hub SPA (trunk) into crates/zim-hub/web/dist.'
+	@echo '  build-web      Build the hub's web app (trunk) into crates/zim-hub/web/dist.'
 	@echo '                 Pass ARGS="--release" for an optimized bundle.'
 	@echo '  test           cargo test --workspace'
 	@echo '  check          full quality gate: fmt-check + clippy + cargo check (CI)'
@@ -123,7 +123,7 @@ build: ## Build all Rust packages
 # hub's build.rs: trunk shells out to cargo, and a nested cargo invocation
 # deadlocks on the outer build's lock.
 .PHONY: build-web
-build-web: ## Build the hub's Yew SPA into crates/zim-hub/web/dist (ARGS=--release to optimize)
+build-web: ## Build the hub's web app (zim-web + hub backend) into crates/zim-hub/web/dist (ARGS=--release to optimize)
 	@command -v trunk >/dev/null 2>&1 || { echo "trunk not installed. Run: cargo install trunk" >&2; exit 1; }
 	@echo "Building web SPA (trunk)…" >&2
 	@cd crates/zim-hub/web && trunk build $(ARGS) >&2

@@ -4,60 +4,31 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "Yew (Rust/WASM) frontend for zim-hub. Consumes zim-hub-wasm as the SDK."
+description = "The hub's web app: zim-web over the hub, plus sign-in, the web-key gate, settings and admin."
 
-# Standalone (own workspace): a wasm32-only Yew app built by Trunk, kept out
-# of the host `cargo build --workspace`. The empty [workspace] table below
-# makes it its own root so it doesn't inherit the parent workspace.
+# Standalone (own workspace): a wasm32-only binary built by Trunk, kept
+# out of the host `cargo build --workspace`. The empty [workspace] table
+# makes it its own root.
 [workspace]
 
 [dependencies]
 yew = { version = "0.21", features = ["csr"] }
 yew-router = "0.18"
-# Markdown rendering for the note editor's preview (pure Rust, wasm-clean).
-pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
-wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
+wasm-bindgen = "0.2"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = [
-    "Window",
-    "Document",
-    "Location",
-    "HtmlInputElement",
-    "File",
-    "FileList",
-    "Blob",
-    "BlobPropertyBag",
-    "Url",
-    "Navigator",
-    "Clipboard",
-    "DragEvent",
-    "DataTransfer",
-    "Storage",
-    "HtmlTextAreaElement",
-    "HtmlElement",
-    "Element",
-    "KeyboardEvent",
-    "Event",
-    "EventTarget",
-    "ScrollIntoViewOptions",
-    "ScrollLogicalPosition",
-    "MediaQueryList",
-    "Touch",
-    "TouchList",
-    "TouchEvent",
-] }
+web-sys = { version = "0.3", features = ["Window", "Location", "HtmlInputElement", "Storage"] }
 gloo-storage = "0.3"
 hex = "0.4"
 console_error_panic_hook = "0.1"
+async-trait = "0.1"
 
-# The SDK: HubClient / WasmFs / crypto, called directly as Rust.
+# The vault UI this app mounts.
+zim-web = { path = "../../zim-web" }
+# The SDK: HubClient / WasmFs / WasmVersion, called directly as Rust.
 zim-hub-wasm = { path = "../wasm" }
-# Domain types the SDK hands back (ids, keys, DIDs).
 zim-core = { path = "../../zim-core" }
-zim-crypto = { path = "../../zim-crypto" }
-zim-did = { path = "../../zim-did" }
 # Shared hub wire types + the typed client (reqwest's wasm/fetch backend).
-# Same `ApiRequest` types the hub server compiles + the CLI calls; the SPA
+# Same `ApiRequest` types the hub server compiles + the CLI calls; this app
 # additionally speaks the admin page + browser device-code approval.
 zim-api = { path = "../../zim-api", features = ["hub", "admin"] }

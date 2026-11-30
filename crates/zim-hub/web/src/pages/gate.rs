@@ -10,7 +10,9 @@ use yew::prelude::*;
 use zim_wasm::HubClient;
 
 use crate::api::Me;
-use crate::util::{jserr, origin, rand_suffix, SS_KEY};
+use zim_web::util::jserr;
+
+use crate::util::{origin, rand_suffix, SS_KEY};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {

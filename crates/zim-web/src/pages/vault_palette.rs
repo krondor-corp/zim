@@ -3,16 +3,16 @@
 //! tree) and the page's actions. The palette only chooses; the page
 //! performs the choice through the callbacks it passes in.
 
+use crate::fuzzy;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlInputElement, KeyboardEvent};
 use yew::prelude::*;
-use zim_hub_web::fuzzy;
+use zim_api::hub::VaultItem;
 
 use zim_core::fs::EntryKind;
 use zim_core::vault::VaultId;
 
-use crate::api::VaultItem;
 use crate::backend::VaultBackend;
 use crate::pages::vault::short_id;
 

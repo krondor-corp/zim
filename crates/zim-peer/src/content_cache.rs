@@ -12,9 +12,8 @@
 //! candidate for eviction: a blob that came off the network still
 //! exists on the peer that served it, a locally-written one may not.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
-
+use lru::LruCache;
+use parking_lot::Mutex;
 use zim_core::fs::{Manifest, Pins};
 use zim_core::linked_data::Hash;
 
@@ -52,87 +51,69 @@ impl PinPolicy {
     }
 }
 
-/// LRU bookkeeping for on-demand content. Pure accounting: it says
-/// what to evict, the coordinator does the deleting.
+/// LRU bookkeeping for on-demand content, budgeted in bytes. Pure
+/// accounting: it says what to evict, the coordinator does the deleting.
 #[derive(Debug)]
 pub struct ContentCache {
     budget_bytes: u64,
     inner: Mutex<Lru>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Lru {
-    clock: u64,
+    /// hash → size, in recency order. Unbounded by count: the budget is
+    /// bytes, enforced by [`ContentCache::admit`].
+    blobs: LruCache<Hash, u64>,
     total_bytes: u64,
-    /// hash → (size, last-used tick)
-    entries: HashMap<Hash, (u64, u64)>,
-    /// last-used tick → hash, oldest first
-    order: BTreeMap<u64, Hash>,
-}
-
-impl Lru {
-    fn bump(&mut self, hash: Hash) -> bool {
-        let Some((_, tick)) = self.entries.get_mut(&hash) else {
-            return false;
-        };
-        self.order.remove(tick);
-        self.clock += 1;
-        *tick = self.clock;
-        self.order.insert(self.clock, hash);
-        true
-    }
 }
 
 impl ContentCache {
     pub fn new(budget_bytes: u64) -> Self {
         Self {
             budget_bytes,
-            inner: Mutex::new(Lru::default()),
+            inner: Mutex::new(Lru {
+                blobs: LruCache::unbounded(),
+                total_bytes: 0,
+            }),
         }
     }
 
     /// Bytes of fetched content currently tracked.
     pub fn total_bytes(&self) -> u64 {
-        self.inner.lock().unwrap().total_bytes
+        self.inner.lock().total_bytes
     }
 
     /// Whether `hash` is fetched content this cache owns.
     pub fn contains(&self, hash: &Hash) -> bool {
-        self.inner.lock().unwrap().entries.contains_key(hash)
+        self.inner.lock().blobs.contains(hash)
     }
 
     /// Mark a tracked blob as just read. No-op for blobs the cache
     /// doesn't own.
     pub fn touch(&self, hash: &Hash) {
-        self.inner.lock().unwrap().bump(*hash);
+        self.inner.lock().blobs.promote(hash);
     }
 
     /// Record a freshly fetched blob of `size` bytes as most recently
     /// used, and return the blobs to evict (oldest first) to get back
     /// under budget. The blob just admitted is never a victim, even if
-    /// it alone exceeds the budget: the caller is about to read it.
-    /// Victims are dropped from the bookkeeping here.
+    /// it alone exceeds the budget: the caller is about to read it (it is
+    /// the most recent, so it is the last one standing). Victims are
+    /// dropped from the bookkeeping here.
     pub fn admit(&self, hash: Hash, size: u64) -> Vec<Hash> {
-        let mut lru = self.inner.lock().unwrap();
-        if !lru.bump(hash) {
-            lru.clock += 1;
-            let tick = lru.clock;
-            lru.entries.insert(hash, (size, tick));
-            lru.order.insert(tick, hash);
+        let mut lru = self.inner.lock();
+        if lru.blobs.get(&hash).is_none() {
+            lru.blobs.put(hash, size);
             lru.total_bytes += size;
         }
         let mut victims = Vec::new();
-        while lru.total_bytes > self.budget_bytes {
-            let Some((&tick, &oldest)) = lru.order.iter().next() else {
+        // `> 1`: the just-admitted blob is the most recent, so it is the
+        // last one left and never popped.
+        while lru.total_bytes > self.budget_bytes && lru.blobs.len() > 1 {
+            let Some((oldest, size)) = lru.blobs.pop_lru() else {
                 break;
             };
-            if oldest == hash {
-                break;
-            }
-            lru.order.remove(&tick);
-            if let Some((size, _)) = lru.entries.remove(&oldest) {
-                lru.total_bytes -= size;
-            }
+            lru.total_bytes -= size;
             victims.push(oldest);
         }
         victims

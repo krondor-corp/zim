@@ -29,6 +29,8 @@ parking_lot = { workspace = true }
 # generation (variant `Head` → method `send_head`). No-op at runtime;
 # pure compile-time identifier-concatenation.
 paste = "1"
+# `ContentCache`'s recency order (on-demand content, see content_cache.rs).
+lru = "0.16"
 rusqlite = { version = "0.31", features = ["bundled"] }
 rusqlite_migration = "1"
 serde = { workspace = true }

@@ -7716,6 +7716,7 @@ dependencies = [
  "iroh",
  "iroh-blobs",
  "irpc",
+ "lru",
  "object_store",
  "parking_lot",
  "paste",

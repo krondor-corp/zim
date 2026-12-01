@@ -1,0 +1,56 @@
+[package]
+name = "zim-web"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "zim's web UI (Yew/WASM): the vault workspace over a host-provided storage backend."
+
+# Standalone (own workspace): a Yew library for wasm32, kept out of the
+# host `cargo build --workspace`. Host apps (zim-hub/web) link it and
+# build with Trunk. The empty [workspace] table makes it its own root.
+[workspace]
+
+[dependencies]
+yew = { version = "0.21", features = ["csr"] }
+yew-router = "0.18"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window",
+    "Document",
+    "Location",
+    "HtmlInputElement",
+    "File",
+    "FileList",
+    "Blob",
+    "BlobPropertyBag",
+    "Url",
+    "Navigator",
+    "Clipboard",
+    "DragEvent",
+    "DataTransfer",
+    "Storage",
+    "HtmlTextAreaElement",
+    "HtmlElement",
+    "Element",
+    "KeyboardEvent",
+    "Event",
+    "EventTarget",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
+    "MediaQueryList",
+    "Touch",
+    "TouchList",
+    "TouchEvent",
+] }
+hex = "0.4"
+# The `Backend` seam's trait objects (`?Send`: wasm is single-threaded).
+async-trait = "0.1"
+
+# Domain types: ids, keys, listings, vault/version views.
+zim-core = { path = "../zim-core" }
+zim-crypto = { path = "../zim-crypto" }
+# Hub wire types the UI shows as-is (vault list items, devices).
+zim-api = { path = "../zim-api", features = ["hub"] }

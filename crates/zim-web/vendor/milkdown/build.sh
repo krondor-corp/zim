@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 npm ci --no-audit --no-fund
-out=../../../static/milkdown
+out=../../../zim-hub/static/milkdown
 rm -rf "$out"
 npx esbuild entry.js --bundle --minify --format=esm --target=es2022 \
   --loader:.woff2=file --loader:.woff=file --loader:.ttf=file \

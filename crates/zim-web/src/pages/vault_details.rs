@@ -7,7 +7,7 @@ use zim_core::fs::ShareInfo;
 use zim_core::vault::VaultInfo;
 use zim_crypto::PublicKey;
 
-use crate::api::{Device, DeviceKind};
+use zim_api::hub::{Device, DeviceKind};
 
 pub(crate) fn details_panel(meta: &VaultInfo, devices: &[Device], web_did: &str) -> Html {
     html! {

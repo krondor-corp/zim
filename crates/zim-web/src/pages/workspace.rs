@@ -5,15 +5,15 @@
 //! renders the "create your first vault" empty state. Choosing a vault
 //! explicitly ("Open a vault") goes to that picker, never through here.
 
+use std::rc::Rc;
+
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 use zim_core::vault::VaultId;
-use zim_wasm::WasmFs;
 
-use crate::api::fetch_vaults;
+use crate::backend::{use_backend, Backend};
 use crate::routes::Route;
-use crate::util::{jserr, origin};
 
 const LAST_VAULT_KEY: &str = "zim.last_vault";
 
@@ -35,15 +35,19 @@ pub fn last_vault() -> Option<VaultId> {
 
 /// Create a vault with `name` and navigate into it. Shared by the
 /// vault picker and the switcher's "+ New vault" dialog.
-pub fn create_vault(name: String, user_id: String, navigator: Navigator, error: Callback<String>) {
+pub fn create_vault(
+    name: String,
+    backend: Rc<dyn Backend>,
+    navigator: Navigator,
+    error: Callback<String>,
+) {
     spawn_local(async move {
-        match WasmFs::init(name, origin(), user_id).await {
-            Ok(fs) => {
-                let id = fs.id();
+        match backend.create_vault(name).await {
+            Ok(id) => {
                 remember_vault(&id);
                 navigator.push(&Route::Vault { id });
             }
-            Err(e) => error.emit(jserr(e.into())),
+            Err(e) => error.emit(e),
         }
     });
 }
@@ -52,12 +56,13 @@ pub fn create_vault(name: String, user_id: String, navigator: Navigator, error: 
 pub fn workspace() -> Html {
     let error = use_state(String::new);
     let navigator = use_navigator().expect("router context");
+    let backend = use_backend();
 
     {
         let error = error.clone();
         use_effect_with((), move |_| {
             spawn_local(async move {
-                match fetch_vaults().await {
+                match backend.vaults().await {
                     Ok(list) => {
                         // Last-opened when it still exists, else first;
                         // none at all → the picker's empty state.

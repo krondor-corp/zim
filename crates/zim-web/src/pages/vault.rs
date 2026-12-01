@@ -7,20 +7,20 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use crate::save_queue::SaveQueue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_router::prelude::*;
-use zim_hub_web::save_queue::SaveQueue;
 
-use zim_core::vault::VaultId;
-use zim_core::vault::VaultInfo;
+use zim_api::hub::{Device, VaultItem};
+use zim_core::vault::{VaultId, VaultInfo};
 
-use crate::api::{fetch_devices, fetch_me, fetch_vaults, Device, VaultItem};
-use crate::backend::{BackendState, ReadError, VaultBackend};
+use crate::backend::{use_backend, BackendState, ReadError, VaultBackend};
 use crate::components::dialog::{ConfirmDialog, PromptDialog};
 use crate::components::icon::{icon, Icon};
 use crate::layouts::{menu_icon, HeaderMenu, SignOutItem};
+use crate::nav::shows_detail;
 use crate::pages::vault_autosave::{
     drain, settled, use_lifecycle_flush, Queue, SaveEvent, SaveState, AUTOSAVE_MS,
 };
@@ -30,10 +30,9 @@ use crate::pages::vault_file::{load_file, OpenAction, OpenState, SYNC_RETRIES, S
 use crate::pages::vault_history::{HistoryView, Restore};
 use crate::pages::vault_palette::{use_palette_shortcut, Palette, PaletteAction};
 use crate::pages::vault_tree::{build_rows, CtxMenu, CtxTarget, TreeNode, TreePane};
+use crate::rename::{moved_path, renamed, RenameError};
 use crate::routes::Route;
 use crate::util::{jserr, sleep};
-use zim_hub_web::nav::shows_detail;
-use zim_hub_web::rename::{moved_path, renamed, RenameError};
 
 /// Which first-class dialog is open (replaces browser prompt/confirm).
 #[derive(Clone, PartialEq)]
@@ -48,9 +47,6 @@ enum Dialog {
 #[derive(Properties, PartialEq)]
 pub struct Props {
     pub vault_id: VaultId,
-    /// Signed-in user id — the switcher's "+ New vault" shares new
-    /// vaults with all the account's devices.
-    pub user_id: String,
 }
 
 /// Abbreviate a 64-char hex vault id for display: `01fc44f0\u{2026}405e38`.
@@ -112,7 +108,12 @@ fn use_tick() -> (u32, Callback<()>) {
 
 #[function_component(VaultTree)]
 pub fn vault_tree(props: &Props) -> Html {
-    let backend: VaultBackend = (*use_memo((), |_| VaultBackend::default())).clone();
+    let host = use_backend();
+    let backend: VaultBackend = (*use_memo((), {
+        let host = host.clone();
+        move |_| VaultBackend::new(host)
+    }))
+    .clone();
     let expanded = use_state(BTreeSet::<String>::new);
     let rows = use_state(|| None::<Vec<TreeNode>>);
     let open_file = use_reducer(OpenState::default);
@@ -264,6 +265,7 @@ pub fn vault_tree(props: &Props) -> Html {
     // Open on mount, then build the root tree; load the account's vault
     // list (switcher) + devices (details panel).
     {
+        let host = host.clone();
         let backend = backend.clone();
         let queue = queue.clone();
         let on_save = on_save.clone();
@@ -300,13 +302,13 @@ pub fn vault_tree(props: &Props) -> Html {
                     Ok(()) => rebuild.emit(()),
                     Err(e) => error.set(e),
                 }
-                if let Ok(d) = fetch_devices().await {
+                if let Ok(d) = host.devices().await {
                     devices.set(d);
                 }
-                if let Ok(Some(me)) = fetch_me().await {
-                    web_did.set(me.did);
+                if let Some(did) = host.own_did().await {
+                    web_did.set(did);
                 }
-                if let Ok(v) = fetch_vaults().await {
+                if let Ok(v) = host.vaults().await {
                     vaults.set(v);
                 }
             });
@@ -1225,7 +1227,7 @@ pub fn vault_tree(props: &Props) -> Html {
                             }
                             Dialog::NewVault => {
                                 let dialog = dialog.clone();
-                                let user_id = props.user_id.clone();
+                                let host = host.clone();
                                 let navigator = navigator.clone();
                                 let error = error.clone();
                                 html! {
@@ -1236,7 +1238,7 @@ pub fn vault_tree(props: &Props) -> Html {
                                             let error = error.clone();
                                             crate::pages::workspace::create_vault(
                                                 name,
-                                                user_id.clone(),
+                                                host.clone(),
                                                 navigator.clone(),
                                                 Callback::from(move |e: String| error.set(e)),
                                             );

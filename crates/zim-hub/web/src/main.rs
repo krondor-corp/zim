@@ -1,39 +1,46 @@
-//! zim-hub Yew frontend.
+//! The hub's web app: [`zim_web`]'s vault UI over the hub.
 //!
 //! A Rust/WASM SPA that consumes `zim-hub-wasm` as an SDK (`HubClient` /
-//! `WasmFs` / crypto called directly as Rust). The hub owns sign-in (its
+//! `WasmFs` / crypto called directly as Rust) behind `zim_web`'s
+//! `Backend` seam ([`backend::HubBackend`]). The hub owns sign-in (its
 //! server-rendered `/auth/*` pages), the session cookie, and the JSON API —
 //! it only serves this app to signed-in, approved users. The app owns key
 //! custody (the web-key gate) and the vault UI.
 //!
-//! Structure: `api/` (typed backend client) · `backend/` (the vault
-//! page's storage seam over `WasmFs`) · `util/` (helpers) ·
-//! `components/` (presentational lib) · `layouts/` (page shells) ·
-//! `pages/` (route targets) · `routes.rs` (URL → page). `main.rs` only
-//! loads the user, runs the web-key gate, and mounts the router.
+//! Structure: `api/` (typed hub client) · `backend/` (the hub's
+//! `Backend`) · `pages/` (gate, settings, devices, admin) · `routes/`
+//! (admin, else the vault UI) · `util/` (helpers). `main.rs` only loads
+//! the user, runs the web-key gate, and mounts the router.
 
 mod api;
 mod backend;
-mod components;
-mod layouts;
 mod pages;
 mod routes;
 mod util;
 
+use std::rc::Rc;
+
 use api::Me;
-use layouts::OnboardingShell;
+use backend::HubBackend;
 use pages::gate::KeyGate;
-use routes::{switch, Route};
+use routes::{switch, HubRoute};
+use zim_web::backend::BackendContext;
+use zim_web::layouts::OnboardingShell;
 
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::prelude::*;
 
-#[function_component(App)]
-fn app() -> Html {
+#[function_component(HubApp)]
+fn hub_app() -> Html {
     // `None` = loading; `Some(None)` = unauthenticated; `Some(Some)` = user.
     let me = use_state(|| None::<Option<Me>>);
     let ready = use_state(|| false);
+    // The vault UI's backend, built once per signed-in user.
+    let backend = use_memo(me.as_ref().and_then(|m| m.clone()), |me: &Option<Me>| {
+        me.as_ref()
+            .map(|me| BackendContext(Rc::new(HubBackend::new(me))))
+    });
 
     {
         let me = me.clone();
@@ -83,14 +90,17 @@ fn app() -> Html {
         };
     }
 
+    let Some(backend) = (*backend).clone() else {
+        return html! {};
+    };
     html! {
         <BrowserRouter>
-            <Switch<Route> render={move |route| switch(route, &user)} />
+            <Switch<HubRoute> render={move |route| switch(route, &user, &backend)} />
         </BrowserRouter>
     }
 }
 
 fn main() {
     console_error_panic_hook::set_once();
-    yew::Renderer::<App>::new().render();
+    yew::Renderer::<HubApp>::new().render();
 }

@@ -195,7 +195,7 @@ impl Share {
 
 /// A [`Share`] as a front end lists it: who holds it, under which key,
 /// and through which host. Nothing sealed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareInfo {
     /// The key the vault secret is sealed to.
     pub key: PublicKey,

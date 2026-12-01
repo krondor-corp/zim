@@ -51,3 +51,10 @@ publish = false
 name = "zim-e2e"
 release = false
 publish = false
+
+# The desktop shell's IPC contract — ships inside the desktop app and the
+# SPA, never on its own.
+[[package]]
+name = "zim-desktop-ipc"
+release = false
+publish = false

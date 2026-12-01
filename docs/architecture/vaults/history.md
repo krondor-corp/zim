@@ -63,6 +63,12 @@ is keyed by height, so a manifest hash isn't a lookup key. CLI:
 `zim vault log <vault>`, `zim vault ls|cat <vault> … --at <height>`. Change
 notification is out of scope: callers poll `/head`.
 
+The desktop app's History view uses these daemon reads through the same SPA
+seam as the browser (`backend/version.rs`). The daemon holds the keys, so a
+listed version is `Readable` unless the daemon doesn't hold its manifest
+(`Unavailable`); there is no `Sealed` case. With no revision compare on the
+daemon API, "unchanged since" is a byte comparison of the file then and now.
+
 Manifests carry height and author but no wall-clock time, so history lists
 versions by height. A signed timestamp would need a clock passed in from
 the caller (zim-core is wasm-clean and cannot read one itself).

@@ -10,6 +10,7 @@ members = [
     "crates/zim-hub",
     "crates/zim-peer",
     "crates/zim-hub/wasm",
+    "crates/zim-desktop-ipc",
 ]
 
 exclude = [
@@ -17,6 +18,8 @@ exclude = [
     # built by Trunk) — not the host `cargo build --workspace`.
     "crates/zim-web",
     "crates/zim-hub/web",
+    # Tauri desktop shell: pulls webkit/GTK deps; built with `cargo tauri`.
+    "crates/zim-desktop",
     # Tauri iOS shell around the hosted hub SPA; built with `cargo tauri ios`.
     "crates/zim-ios",
 ]

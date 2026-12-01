@@ -15,6 +15,7 @@ help: ## Show this help message
 	@echo '  dev            Whole dev stack in tmux: daemons (with FUSE) + hub +'
 	@echo '                 minio + fixtures + enroll. Ports/session per worktree'
 	@echo '                 (needs confit): `./bin/dev ports`.'
+	@echo '  dev-desktop    dev in the background, then the desktop app as alice.'
 	@echo '  dev-kill       Kill this worktree'"'"'s dev session and free its ports.'
 	@echo '  dev-clean      dev-kill + wipe dev data (./data) and minio state.'
 	@echo '  e2e            Hermetic e2e verdict (zim-e2e crate): daemons on'
@@ -74,6 +75,15 @@ ios-ipa: ## Build an unsigned target/ios/Zim.ipa for SideStore/AltStore, against
 ios-ipa-dev: ## Build ~/Downloads/Zim-dev.ipa against the LAN hub (http://<mac>.local:17189, whichever worktree runs `make dev LAN=1`)
 	IOS_VARIANT=dev HUB_URL="http://$$(scutil --get LocalHostName | tr '[:upper:]' '[:lower:]').local:$$(confit export --profile dev --format shell | sed -n "s/^export LAN_HUB_PORT='\(.*\)'/\1/p")" \
 	  bin/ios-ipa "" "$$HOME/Downloads/Zim-dev.ipa"
+
+.PHONY: desktop
+desktop: ## Run the desktop app (Tauri dev window over your running daemon; ZIM_HOME selects which)
+	cd crates/zim-desktop && cargo tauri dev
+
+.PHONY: dev-desktop
+dev-desktop: ## Dev stack in the background (as `make dev`), then the desktop app as alice (Ctrl-C closes the app; the stack keeps running)
+	ZIM_DEV_FUSE=1 ./bin/dev --hub --background
+	ZIM_HOME="$(CURDIR)/data/alice" $(MAKE) desktop
 
 .PHONY: check
 check: ## Run the quality gate: fmt-check, clippy, cargo check (what CI runs)

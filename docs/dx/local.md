@@ -4,6 +4,25 @@ User-facing local development guide (build, run daemon, run hub, hot reload) liv
 
 This file covers contributor-specific multi-peer dev tooling that doesn't belong in end-user docs.
 
+## Desktop app (`crates/zim-desktop`)
+
+A Tauri 2 window around `zim-web`, backed by the local daemon instead of a hub. It lives outside the root workspace (its own `Cargo.lock`), so `cargo build` never pulls Tauri. Needs `cargo install tauri-cli --version '^2'` and `trunk`.
+
+```bash
+zim daemon run                   # or `zim daemon service install`; the app never starts one
+make desktop                     # `cargo tauri dev` in another shell
+```
+
+Against the dev stack, `make dev-desktop` does both: it starts `make dev`'s stack in the background (or reuses the running session) and opens the app with `ZIM_HOME=data/alice`. Closing the app leaves the stack running; `make dev-kill` stops it.
+
+The app is a window onto the user's own daemon: it bundles no `zim` binary, never starts a daemon and never runs `zim init`. On launch it probes `$ZIM_HOME/daemon.lock`. If nobody holds the home it says so at once (with the command to start one) and offers Retry. A daemon still booting gets ~10 s to answer `/_status/livez`. Then the app checks the version (below), reads the device identity from `/_status/identity`, and, if no hub session is on disk, offers `zim hub login` (verification URL + code in the window, system browser opened). Skipping is remembered.
+
+- **Version check.** The app compares `/_status/version` with the `zim` crate version it was built from (`crates/zim-desktop/src/compat.rs`). It refuses a daemon that is *older* than the app, since the app may call endpoints it lacks, and one a *major* version ahead. Any other difference (the daemon ahead within the same major) works, with a dismissable "update the app" notice. A daemon that doesn't report a readable version is refused.
+- **Ports.** The app uses whatever port the daemon wrote into `daemon.lock`; to point it at a throwaway identity, run the daemon and the app with the same `ZIM_HOME` (and a free `api_port` in that home's `config.toml`).
+- **Default home differs by profile.** Debug builds nest the default home under `debug/` (see `paths::home_dir`), so a debug app looks for a debug daemon's home. Use `ZIM_HOME` to point a debug app at a release daemon.
+- **Releases.** Tagged `zim-v*` releases carry the desktop bundles too (built by `release-desktop.yml`, version stamped from the tag), so every daemon release has a matching app; see [Release Process](../devops/release.md#desktop-app). macOS builds are unsigned: right-click → Open.
+- **The window's app** is `crates/zim-desktop/web`, its own Trunk build: `zim-web` over `DesktopBackend`, which calls the shell through Tauri IPC (`zim-desktop-ipc` types on both ends). It has none of the hub app's surfaces (sign-in, web-key gate, admin, sign-out); its root is the connect screen (`pages/connect.rs`), and its settings page is the node's: identity, daemon/app versions, hub link, peers (`pages/node_settings.rs`). History and vault Details read the daemon's `/log`, `/shares`, and `ls`/`cat` with `at`. Its `Trunk.toml` bundles the hub's `static/` assets, which the hub would otherwise serve.
+
 ## Multi-peer dev environment (`bin/dev`)
 
 `bin/dev` spins up a multi-node P2P network in tmux so you can exercise sync, sharing, mounting, and the hub locally. It builds the workspace's debug binary once (`cargo build -p zim` → `target/debug/zim`) and runs that same binary for every peer — **not** `cargo run`, and **not** an installed `~/.cargo/bin/zim`. Peers are isolated purely by `ZIM_HOME`.

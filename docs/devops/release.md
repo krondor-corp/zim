@@ -283,6 +283,18 @@ broken iOS build fails the PR, not the tag. The App Store path is separate and
 unchanged: a signed `cargo tauri ios build --export-method app-store-connect`
 with a development team.
 
+## Desktop app
+
+The desktop app (`crates/zim-desktop`) is released in lockstep with the `zim` CLI, not on its own train: a `zim-v*` tag is a desktop release too, so every daemon release has a matching app. The app bundles no daemon. Users install the CLI and run its daemon; the app connects to it and refuses a daemon older than itself or a major version ahead (see [Local Development](../dx/local.md#desktop-app-crateszim-desktop)). So **a release must never ship an app newer than the daemon it ships with**, which lockstep guarantees.
+
+- **Tag → release.** `release-cli.yml` builds the CLI binaries and creates the GitHub Release for the tag. `release-desktop.yml` runs on the same tag, builds the bundles, then waits for that release to exist and uploads to it (`gh release upload --clobber`). It never creates the release, so the two workflows can't race. The release body's desktop table is written by `release-cli.yml`.
+- **Version.** Stamped from the tag at build time (`cargo tauri build --config '{"version":"<tag version>"}'`). `crates/zim-desktop/tauri.conf.json` and its `Cargo.toml` carry placeholder versions; there is nothing to bump and release-plz needs no changes. The crate is outside the workspace, so release-plz doesn't see it. The version the app *checks against* is the `zim` crate it compiles, which the tag already pins.
+- **Artifacts.** macOS Apple Silicon `.dmg`, Linux x86_64 `.deb` and `.AppImage` (built on Ubuntu 22.04 for glibc compatibility). FUSE is the daemon's concern, so there's no FUSE variant of the app.
+- **Per build.** `cargo tauri build` runs `trunk build` for the frontend and bundles. `tauri-cli` is installed from crates.io (pinned, cached).
+- **Not signed.** No code signing or notarization yet: macOS users right-click → Open the first time (Gatekeeper).
+- **Manual run.** Actions → "Release Desktop" → "Run workflow" with a version, for a `zim-v<version>` release that already exists.
+- **CI.** `ci-tauri.yml` (called from `ci.yml`, part of CI Success) runs fmt, clippy and tests for the crate on Ubuntu. It doesn't bundle.
+
 ## Hub deploys
 
 Every push to `main` that isn't iOS-only builds

@@ -13,6 +13,9 @@ zim-hub/web -> zim-web, zim-hub/wasm
 zim-web     -> zim-api, zim-core, zim-crypto
 zim-hub/wasm -> zim-api, zim-core, zim-crypto, zim-did
 
+zim-desktop -> zim (lib: typed daemon client, hub login), zim-api, zim-core, zim-crypto, zim-did; talks to the user's running daemon
+zim-desktop/web (webview) -> zim-web, zim-desktop-ipc (its Backend over Tauri invoke)
+
 zim-hub -> zim-peer, zim-api, zim-core, zim-crypto, zim-did
 zim     -> zim-peer, zim-api, zim-core, zim-crypto, zim-did
 
@@ -33,6 +36,13 @@ zim-did  -> zim-crypto
 - `zim-hub/web` is the hub's app: `zim-web` over a `Backend` built on
   `zim-hub/wasm`. With the SDK, it keeps plaintext vault operations in the
   browser.
+- `zim-desktop-ipc` is the contract between the desktop shell and its web app (typed arguments, results and one error enum), compiled by both ends. It is its own crate because `zim-api` is only the network (HTTP) contract.
+- `zim-desktop` is a Tauri shell, outside the root workspace. It neither
+  bundles nor starts a daemon: it connects to the user's running `zim` daemon for
+  `$ZIM_HOME`, refuses versions it can't work with, and proxies vault
+  operations to its HTTP API, so the app and the CLI share one device
+  identity. `zim-desktop/web` is its app: `zim-web` over a `Backend` that
+  calls the shell through Tauri IPC.
 
 ## Subsystems
 

@@ -46,8 +46,8 @@ pub trait Backend {
 pub trait OpenVault {
     /// Whether a call holds the vault right now (no waiting).
     fn busy(&self) -> bool;
-    /// The manifest header and shareholders; `None` while busy.
-    fn info(&self) -> Option<VaultInfo>;
+    /// The manifest header and shareholders.
+    async fn info(&self) -> Result<VaultInfo, String>;
     async fn ls(&self, path: &str) -> Result<Vec<(String, EntryKind)>, String>;
     async fn cat(&self, path: &str) -> Result<Vec<u8>, ReadError>;
     /// Catch up with changes made elsewhere; `true` when the tree
@@ -163,10 +163,10 @@ impl VaultBackend {
         Ok(())
     }
 
-    /// The open vault's manifest metadata (no network). `None` while
-    /// closed or busy.
-    pub fn meta(&self) -> Option<VaultInfo> {
-        self.open.borrow().as_ref()?.info()
+    /// The open vault's manifest header and shareholders. `None` while
+    /// closed, or when they couldn't be read.
+    pub async fn info(&self) -> Option<VaultInfo> {
+        self.vault().ok()?.info().await.ok()
     }
 
     pub async fn ls(&self, path: String) -> Result<Vec<Row>, String> {

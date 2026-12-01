@@ -19,7 +19,7 @@ use zim_core::vault::{VaultId, VaultInfo};
 use crate::backend::{use_backend, BackendState, ReadError, VaultBackend};
 use crate::components::dialog::{ConfirmDialog, PromptDialog};
 use crate::components::icon::{icon, Icon};
-use crate::layouts::{menu_icon, HeaderMenu, SignOutItem};
+use crate::layouts::{menu_icon, HeaderMenu, HostMenuItems};
 use crate::nav::shows_detail;
 use crate::pages::vault_autosave::{
     drain, settled, use_lifecycle_flush, Queue, SaveEvent, SaveState, AUTOSAVE_MS,
@@ -179,7 +179,7 @@ pub fn vault_tree(props: &Props) -> Html {
                         Ok(r) => rows.set(Some(r)),
                         Err(e) => error.set(e),
                     }
-                    if let Some(m) = backend.meta() {
+                    if let Some(m) = backend.info().await {
                         meta.set(Some(m));
                     }
                 });
@@ -199,9 +199,13 @@ pub fn vault_tree(props: &Props) -> Html {
             SaveEvent::Saving => save_state.set(SaveState::Saving),
             SaveEvent::Saved { path, text } => {
                 open_file.dispatch(OpenAction::Saved { path, text });
-                if let Some(m) = backend.meta() {
-                    meta.set(Some(m));
-                }
+                let backend = backend.clone();
+                let meta = meta.clone();
+                yew::platform::spawn_local(async move {
+                    if let Some(m) = backend.info().await {
+                        meta.set(Some(m));
+                    }
+                });
                 save_state.set(SaveState::Saved);
             }
             SaveEvent::Failed(e) => save_state.set(SaveState::Failed(e)),
@@ -830,9 +834,14 @@ pub fn vault_tree(props: &Props) -> Html {
         Callback::from(move |_: MouseEvent| dialog.set(Some(Dialog::NewVault)))
     };
 
+    // The details' name once loaded; until then, the vault list's.
     let vault_title = match &*meta {
         Some(m) if !m.name.is_empty() => m.name.clone(),
-        _ => short_id(&props.vault_id.to_string()),
+        _ => vaults
+            .iter()
+            .find(|v| v.vault_id == props.vault_id && !v.name.is_empty())
+            .map(|v| v.name.clone())
+            .unwrap_or_else(|| short_id(&props.vault_id.to_string())),
     };
     let active = open_file
         .0
@@ -1027,7 +1036,7 @@ pub fn vault_tree(props: &Props) -> Html {
                 <HeaderMenu trigger={menu_icon()}>
                     <Link<Route> to={Route::Vaults} classes="app-menu__item">{ "Open a vault" }</Link<Route>>
                     <Link<Route> to={Route::Settings} classes="app-menu__item">{ "Settings" }</Link<Route>>
-                    <SignOutItem />
+                    <HostMenuItems />
                 </HeaderMenu>
                 <button type="button" class="app-header__back" onclick={on_back}>
                     { icon(Icon::Back, Some("Back to files")) }

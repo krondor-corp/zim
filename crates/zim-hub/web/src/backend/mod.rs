@@ -108,8 +108,8 @@ impl OpenVault for HubVault {
         self.0.try_borrow().is_err()
     }
 
-    fn info(&self) -> Option<VaultInfo> {
-        Some(self.0.try_borrow().ok()?.info())
+    async fn info(&self) -> Result<VaultInfo, String> {
+        Ok(self.lock().await.info())
     }
 
     #[allow(clippy::await_holding_refcell_ref)] // see module docs

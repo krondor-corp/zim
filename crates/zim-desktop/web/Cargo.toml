@@ -1,0 +1,34 @@
+[package]
+name = "zim-desktop-web"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "The desktop app's web side: zim-web over the user's daemon, through the Tauri shell's IPC."
+
+# Standalone (own workspace): a wasm32-only binary built by Trunk for the
+# Tauri window (crates/zim-desktop), kept out of the host `cargo build
+# --workspace`. The empty [workspace] table makes it its own root.
+[workspace]
+
+[dependencies]
+yew = { version = "0.21", features = ["csr"] }
+yew-router = "0.18"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Location", "HtmlInputElement", "Storage"] }
+console_error_panic_hook = "0.1"
+async-trait = "0.1"
+# serde bridge to Tauri's JS `invoke`.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# The vault UI this app mounts.
+zim-web = { path = "../../zim-web" }
+# The shell's IPC contract: the same Rust types the shell compiles.
+zim-desktop-ipc = { path = "../../zim-desktop-ipc" }
+zim-core = { path = "../../zim-core" }
+zim-did = { path = "../../zim-did" }
+# The hub's shapes the UI shows (vault list items, devices), and `Url`.
+zim-api = { path = "../../zim-api", features = ["hub"] }

@@ -98,6 +98,17 @@ pub fn build_info() -> BuildInfo {
     BuildInfo::new()
 }
 
+/// `(major, minor, patch)` from `x.y.z` (a leading `v` is fine);
+/// `None` on anything else.
+pub fn parse_semver(v: &str) -> Option<(u64, u64, u64)> {
+    let mut it = v.trim().trim_start_matches('v').splitn(3, '.');
+    Some((
+        it.next()?.parse().ok()?,
+        it.next()?.parse().ok()?,
+        it.next()?.parse().ok()?,
+    ))
+}
+
 pub fn version() -> String {
     format!(
         "{} ({})",

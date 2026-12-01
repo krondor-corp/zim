@@ -176,6 +176,18 @@ jobs:
             | Linux (x86_64) | `zim-linux-x64-${{ steps.version.outputs.version }}` | No |
             | Linux (x86_64 + FUSE) | `zim-linux-x64-fuse-${{ steps.version.outputs.version }}` | Yes (requires libfuse3) |
 
+            ### Desktop app
+
+            Built by `release-desktop.yml` on the same tag and attached here a few minutes after the CLI binaries. It's a window onto your running `zim` daemon and doesn't include one: install the CLI above and start the daemon (`zim daemon service install`). It needs a daemon at ${{ steps.version.outputs.version }} or newer within the same major version.
+
+            | Platform | File |
+            |----------|------|
+            | macOS (Apple Silicon) | `zim_${{ steps.version.outputs.version }}_aarch64.dmg` |
+            | Linux (Debian/Ubuntu) | `zim_${{ steps.version.outputs.version }}_amd64.deb` |
+            | Linux (portable) | `zim_${{ steps.version.outputs.version }}_amd64.AppImage` |
+
+            The macOS builds aren't signed or notarized: on first launch, right-click the app and choose Open (Gatekeeper).
+
             ### Install
 
             ```bash

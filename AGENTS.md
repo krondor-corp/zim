@@ -35,6 +35,8 @@ crates/
 ├── zim/           # Daemon binary `zim` + CLI + HTTP API + FUSE mounts (feature `fuse`)
 ├── zim-web/       # Web UI (Yew library, own workspace): the vault workspace over a host-provided Backend
 ├── zim-hub/       # Hub server: ciphertext mirror + did:web identity (+ wasm/ browser SDK, web/ the hub's app: zim-web + hub backend)
+├── zim-desktop/   # Tauri 2 desktop app over the user's running daemon (own workspace; web/ its app: zim-web + IPC backend)
+├── zim-desktop-ipc/ # The desktop shell ↔ desktop web app IPC contract (Tauri commands, typed args/results); wasm-clean
 ├── zim-e2e/       # E2E harness bin: hermetic daemons + fixtures + convergence verdicts (never published)
 └── zim-ios/       # iOS shell (Tauri 2, own workspace, excluded from `cargo build`): hub SPA in a webview + system-sheet sign-in
 

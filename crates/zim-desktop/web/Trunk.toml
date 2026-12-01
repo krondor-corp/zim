@@ -1,0 +1,12 @@
+# Trunk build for the desktop window (crates/zim-desktop). In the browser
+# the hub serves `/static/*` itself; inside Tauri there is no hub, so its
+# `static/` assets (styles, icons, the Milkdown bundle) ship in the bundle.
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/"
+
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["-c", "mkdir -p \"$TRUNK_STAGING_DIR/static\" && cp -R ../../zim-hub/static/. \"$TRUNK_STAGING_DIR/static/\""]

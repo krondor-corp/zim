@@ -8,12 +8,13 @@
 //! custody (the web-key gate) and the vault UI.
 //!
 //! Structure: `api/` (typed hub client) · `backend/` (the hub's
-//! `Backend`) · `pages/` (gate, settings, devices, admin) · `routes/`
+//! `Backend`) · `layouts/` (account, sign-out) · `pages/` (gate, settings, devices, admin) · `routes/`
 //! (admin, else the vault UI) · `util/` (helpers). `main.rs` only loads
 //! the user, runs the web-key gate, and mounts the router.
 
 mod api;
 mod backend;
+mod layouts;
 mod pages;
 mod routes;
 mod util;
@@ -22,10 +23,11 @@ use std::rc::Rc;
 
 use api::Me;
 use backend::HubBackend;
+use layouts::{Account, SignOutItem};
 use pages::gate::KeyGate;
 use routes::{switch, HubRoute};
 use zim_web::backend::BackendContext;
-use zim_web::layouts::OnboardingShell;
+use zim_web::layouts::{HostMenu, OnboardingShell};
 
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
@@ -84,7 +86,7 @@ fn hub_app() -> Html {
             Callback::from(move |_| ready.set(true))
         };
         return html! {
-            <OnboardingShell email={user.email.clone()}>
+            <OnboardingShell account={html! { <Account email={user.email.clone()} /> }}>
                 <KeyGate me={user} {on_ready} />
             </OnboardingShell>
         };
@@ -94,9 +96,11 @@ fn hub_app() -> Html {
         return html! {};
     };
     html! {
-        <BrowserRouter>
-            <Switch<HubRoute> render={move |route| switch(route, &user, &backend)} />
-        </BrowserRouter>
+        <ContextProvider<HostMenu> context={HostMenu(html! { <SignOutItem /> })}>
+            <BrowserRouter>
+                <Switch<HubRoute> render={move |route| switch(route, &user, &backend)} />
+            </BrowserRouter>
+        </ContextProvider<HostMenu>>
     }
 }
 

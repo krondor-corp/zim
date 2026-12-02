@@ -171,6 +171,19 @@ jobs:
           echo "release-cli.yml never created ${{ steps.version.outputs.tag }}" >&2
           exit 1
 
+      # Versioned names for the release page, plus copies under fixed names
+      # so https://github.com/<repo>/releases/latest/download/<name> always
+      # fetches the newest app (release-ios.yml never marks itself latest).
+      - name: Stable download names
+        run: |
+          stable() {
+            src=$(find artifacts -type f -name "$1" | head -1)
+            if [ -n "$src" ]; then cp "$src" "artifacts/$2"; fi
+          }
+          stable '*_aarch64.dmg' zim-desktop_aarch64.dmg
+          stable '*_amd64.deb' zim-desktop_amd64.deb
+          stable '*_amd64.AppImage' zim-desktop_amd64.AppImage
+
       - name: Upload to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -102,6 +102,28 @@ zim daemon run
 
 The daemon listens on `127.0.0.1:17171` — loopback only. Override the port in `config.toml` (`api_port`) or with `zim daemon run --port`.
 
+## Desktop app
+
+The desktop app is a window onto the daemon running on your machine: browse,
+edit and publish your vaults without the terminal. It doesn't include a
+daemon of its own, so install the CLI and start the daemon as a service
+first (above).
+
+Download it from the [latest release](https://github.com/krondor-corp/zim/releases/latest):
+
+| Platform | File |
+|----------|------|
+| macOS (Apple Silicon) | `zim_<version>_aarch64.dmg` |
+| Linux (Debian/Ubuntu) | `zim_<version>_amd64.deb` (`sudo apt install ./zim_<version>_amd64.deb`) |
+| Linux (other) | `zim_<version>_amd64.AppImage` (`chmod +x` it, then run it) |
+
+The macOS app isn't signed yet: the first time, right-click it in
+Applications and choose **Open**, then confirm.
+
+Keep the app and the CLI on the same release. The app checks the daemon's
+version when it starts and tells you if the two don't match. `zim update`
+updates the CLI only, so download the matching app again after updating.
+
 ## Troubleshooting
 
 **`command not found: zim`** — add the install dir to your `PATH`:

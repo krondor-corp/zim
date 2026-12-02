@@ -63,11 +63,36 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: release-plz release-pr
+        id: release-pr
         uses: release-plz/action@v0.5
         with:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PAT }}
+
+      # release-plz bumps the crates' versions in the root Cargo.lock only.
+      # The app workspaces keep their own lockfiles, which record those
+      # path dependencies' versions too, and Desktop CI checks with
+      # --locked — so bring them in line on the release PR's branch.
+      # (crates/zim-ios has its own release train.)
+      - name: Refresh the app workspaces' lockfiles
+        if: steps.release-pr.outputs.pr != '' && steps.release-pr.outputs.pr != '{}'
+        env:
+          BRANCH: ${{ fromJSON(steps.release-pr.outputs.pr).head_branch }}
+        run: |
+          git fetch origin "$BRANCH"
+          git checkout "$BRANCH"
+          for dir in crates/zim-desktop crates/zim-desktop/web crates/zim-hub/web; do
+            (cd "$dir" && cargo metadata --format-version 1 >/dev/null)
+          done
+          if git diff --quiet; then
+            echo "app lockfiles already match"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore: refresh the app workspaces' lockfiles"
+          git push origin "$BRANCH"
 
   # iOS app: when its release PR merges, tag zim-ios-v<version>. The
   # squash-merge subject is the PR title, "chore(ios): release vX (#N)";

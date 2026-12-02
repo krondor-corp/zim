@@ -23,10 +23,26 @@ Zim organizes data into **vaults**: encrypted, versioned filesystems that synchr
 cargo install zim-cli
 
 # Or via the install script
-curl -fsSL https://raw.githubusercontent.com/zim/zim/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/krondor-corp/zim/main/install.sh | sh
 ```
 
 See [source installation](docs/dx/install.md) for system-package and source builds.
+
+### Desktop
+
+A window onto your running daemon: install the CLI above and start it
+(`zim daemon service install`) first.
+
+- **[macOS (Apple Silicon)](https://github.com/krondor-corp/zim/releases/latest/download/zim-desktop_aarch64.dmg)**
+- **[Linux (.deb)](https://github.com/krondor-corp/zim/releases/latest/download/zim-desktop_amd64.deb)**
+- **[Linux (.AppImage)](https://github.com/krondor-corp/zim/releases/latest/download/zim-desktop_amd64.AppImage)**
+
+```bash
+curl -fLO https://github.com/krondor-corp/zim/releases/latest/download/zim-desktop_aarch64.dmg
+```
+
+The macOS app isn't signed yet: the first time, right-click it in
+Applications and choose **Open**.
 
 ### iOS
 

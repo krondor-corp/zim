@@ -27,6 +27,12 @@ live in Linear.
 | [Per-node identity and ratchets](per-node-identity-and-ratchets.md) | Design | Medium | None |
 | [Metadata privacy and the untrusted-mirror model](metadata-privacy.md) | Design | Medium | Per-node identity and ratchets |
 
+## Platforms
+
+| Direction | Stage | Priority | Dependency |
+|---|---|---|---|
+| [Native iOS peer](ios-native-peer.md) | Design | Medium | Durable outbox, mirror fork convergence |
+
 ## Repository And Release
 
 | Direction | Stage | Priority | Dependency |

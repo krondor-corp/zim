@@ -50,8 +50,9 @@ reach targets. The default interval is five minutes, with the first pass after
 
 ## Current Limitations
 
-- Pull stops when the local height is greater than or equal to the remote
-  height, so equal-height forks are not discovered.
+- Fork resolution is one-sided: the peer with the lower head (or, at equal
+  height, the smaller link) merges; the other waits for the merge commit.
+  A peer strictly ahead never pulls a divergent lower branch, so
+  convergence depends on the lower side eventually pulling from it. The
+  log-only relay path keeps only heights above its own and does not merge.
 - Concrete log appends do not independently validate every height transition.
-- The shareholder merge always creates a new local manifest; there is no
-  special fast-forward branch.

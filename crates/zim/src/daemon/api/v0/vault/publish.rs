@@ -16,7 +16,7 @@ use zim_api::hub::HubClient;
 use zim_core::vault::VaultId;
 use zim_peer::VaultLookupError;
 
-use crate::context::hub_session::{hub_key, HubSessionReadError};
+use crate::context::hub_session::HubSessionReadError;
 use crate::context::HubSession;
 use crate::daemon::api::client::ApiRequest;
 use crate::daemon::api::v0::vault::extractor::VaultHandle;
@@ -40,10 +40,11 @@ pub async fn handler(
     VaultHandle { vault, .. }: VaultHandle,
     Json(_): Json<PublishRequest>,
 ) -> Result<impl IntoResponse, PublishError> {
-    let (session, client) = paired_hub(&state)?;
-    let hub = hub_key(&client, state.resolver().as_ref())
+    let client = paired_hub(&state)?;
+    let hub = client
+        .hub_key(state.resolver().as_ref())
         .await
-        .map_err(PublishError::Hub)?;
+        .map_err(|e| PublishError::Hub(e.to_string()))?;
     let share = vault
         .detached_share(&hub)
         .map_err(|e| PublishError::Seal(e.to_string()))?;
@@ -52,22 +53,14 @@ pub async fn handler(
         .await
         .map_err(|e| PublishError::Hub(e.to_string()))?;
     Ok(Json(PublishResponse {
-        url: gateway_url(&session, vault.id())?,
+        url: client.gateway_url(vault.id()),
     }))
 }
 
-/// The paired hub's session and a client authenticated as this daemon.
-pub(super) fn paired_hub(state: &ServiceState) -> Result<(HubSession, HubClient), PublishError> {
+/// A client authenticated as this daemon to the hub it's paired with.
+pub(super) fn paired_hub(state: &ServiceState) -> Result<HubClient, PublishError> {
     let session = HubSession::load(state.home())?.ok_or(PublishError::NotPaired)?;
-    let client = HubClient::new(&session.hub_url, state.peer().secret().clone())
-        .map_err(|e| PublishError::Hub(e.to_string()))?;
-    Ok((session, client))
-}
-
-/// `<hub>/gw/<vault_id>/`.
-pub(super) fn gateway_url(session: &HubSession, vault_id: VaultId) -> Result<Url, PublishError> {
-    Url::parse(&session.hub_url)
-        .and_then(|hub| hub.join(&format!("/gw/{vault_id}/")))
+    HubClient::new(&session.hub_url, state.peer().secret().clone())
         .map_err(|e| PublishError::Hub(e.to_string()))
 }
 

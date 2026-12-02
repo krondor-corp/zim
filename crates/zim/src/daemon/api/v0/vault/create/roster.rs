@@ -40,9 +40,10 @@ pub async fn account_devices(state: &ServiceState) -> Result<Vec<DeviceShare>, R
 
     // Only resolve the hub's own key when a web device needs it as `via`.
     let hub_key = if devices.iter().any(is_web) {
-        let key = crate::context::hub_session::hub_key(&client, state.resolver().as_ref())
+        let key = client
+            .hub_key(state.resolver().as_ref())
             .await
-            .map_err(RosterError::Hub)?;
+            .map_err(|e| hub(&e))?;
         Some(key)
     } else {
         None

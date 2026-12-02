@@ -18,9 +18,9 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/:vault_id/log", get(log::handler))
         .route(
             "/:vault_id/mirror",
-            get(mirror::status)
-                .put(mirror::publish)
-                .delete(mirror::unpublish),
+            get(mirror::status::handler)
+                .put(mirror::publish::handler)
+                .delete(mirror::unpublish::handler),
         )
         .with_state(state)
 }

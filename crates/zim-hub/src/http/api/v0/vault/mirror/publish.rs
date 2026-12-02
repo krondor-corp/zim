@@ -1,9 +1,5 @@
-//! `GET|PUT|DELETE /api/v0/vaults/{vault_id}/mirror` — whether the caller
-//! publishes a vault through the public gateway (`/gw/{vault_id}/…`),
-//! publish it, or stop.
-//!
-//! The body is a [`Share`](zim_core::fs::Share) sealed to the hub's own
-//! key and kept off the manifest, so the hub can read but never author.
+//! `PUT /api/v0/vaults/{vault_id}/mirror` — publish the vault through the
+//! gateway with a detached share sealed to the hub.
 //!
 //! Publishing also makes the hub *hold* the vault: it pulls it right away
 //! from the caller's daemons (a daemon-only vault has never been pushed
@@ -15,7 +11,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use zim_api::hub::{PublicationResponse, PublishBody};
+use zim_api::hub::PublishBody;
 use zim_core::vault::VaultId;
 use zim_did::Did;
 use zim_peer::{Effect, VaultLog};
@@ -25,21 +21,7 @@ use crate::database::models::{PeerKind, UserPeer, VaultMirror};
 use crate::http::auth::RequireUser;
 use crate::state::AppState;
 
-pub async fn status(
-    State(state): State<AppState>,
-    RequireUser(user): RequireUser,
-    Path(vault_id): Path<VaultId>,
-) -> Response {
-    match VaultMirror::is_published_by(vault_id, user.id(), &state.db).await {
-        Ok(published) => Json(PublicationResponse { published }).into_response(),
-        Err(e) => {
-            tracing::error!(%vault_id, "read mirror grant: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
-}
-
-pub async fn publish(
+pub async fn handler(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
     Path(vault_id): Path<VaultId>,
@@ -68,21 +50,6 @@ pub async fn publish(
     }
     pull_from_daemons(&state, user.id(), vault_id).await;
     StatusCode::NO_CONTENT.into_response()
-}
-
-pub async fn unpublish(
-    State(state): State<AppState>,
-    RequireUser(user): RequireUser,
-    Path(vault_id): Path<VaultId>,
-) -> Response {
-    match VaultMirror::unpublish(vault_id, user.id(), &state.db).await {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => (StatusCode::NOT_FOUND, "vault not published").into_response(),
-        Err(e) => {
-            tracing::error!(%vault_id, "drop mirror grant: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
 }
 
 /// Fetch the vault from each of the user's daemons now, rather than

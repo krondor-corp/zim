@@ -17,14 +17,13 @@ use reqwest::{Client, StatusCode};
 use url::Url;
 use wasm_bindgen::prelude::*;
 
+use zim_api::hub::mirror::{self, PublicationRequest, PublishRequest, UnpublishRequest};
 use zim_core::blobs::{BlobError, BlobStore};
 use zim_core::linked_data::{Hash, Link};
 use zim_core::vault::log::{Head, VaultLog, VaultLogError};
 use zim_core::vault::{Vault, VaultId, VaultInfo};
 
-use crate::api::{
-    self, DeleteMirror, GetBlob, GetHead, GetLog, GetMirror, PostHead, PutBlob, PutMirror,
-};
+use crate::api::{self, GetBlob, GetHead, GetLog, PostHead, PutBlob};
 use crate::read;
 use crate::SESSION_KEY;
 use zim_core::fs::EntryKind;
@@ -273,17 +272,21 @@ impl WasmFs {
 
     /// Where the hub's public gateway serves this vault.
     pub fn gateway_url(&self) -> Url {
-        self.base
-            .join(&format!("/gw/{}/", self.vault.id()))
-            .expect("vault id is hex")
+        mirror::gateway_url(&self.base, self.vault.id())
     }
 
     /// Whether this account publishes the vault through the hub's gateway.
     pub async fn is_published(&self) -> Result<bool, JsError> {
-        api::call(&self.base, &Client::new(), GetMirror(self.vault.id()))
-            .await
-            .map(|r| r.published)
-            .map_err(|e| JsError::new(&format!("publication: {e}")))
+        api::call(
+            &self.base,
+            &Client::new(),
+            PublicationRequest {
+                vault_id: self.vault.id(),
+            },
+        )
+        .await
+        .map(|r| r.published)
+        .map_err(|e| JsError::new(&format!("publication: {e}")))
     }
 
     /// Publish through the hub's gateway: seal this version's root state
@@ -297,8 +300,8 @@ impl WasmFs {
             .vault
             .detached_share(&hub)
             .map_err(|e| JsError::new(&format!("seal to the hub: {e}")))?;
-        let req = PutMirror {
-            id: self.vault.id(),
+        let req = PublishRequest {
+            vault_id: self.vault.id(),
             share,
         };
         api::call(&self.base, &Client::new(), req)
@@ -308,9 +311,15 @@ impl WasmFs {
 
     /// Stop publishing through the hub's gateway.
     pub async fn unpublish(&self) -> Result<(), JsError> {
-        api::call(&self.base, &Client::new(), DeleteMirror(self.vault.id()))
-            .await
-            .map_err(|e| JsError::new(&format!("unpublish: {e}")))
+        api::call(
+            &self.base,
+            &Client::new(),
+            UnpublishRequest {
+                vault_id: self.vault.id(),
+            },
+        )
+        .await
+        .map_err(|e| JsError::new(&format!("unpublish: {e}")))
     }
 }
 

@@ -8,9 +8,6 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use zim_api::hub::HubClient;
-use zim_crypto::PublicKey;
-use zim_did::{Did, DidResolver};
 
 use super::paths;
 
@@ -43,18 +40,4 @@ impl HubSession {
             &path,
         )?)?))
     }
-}
-
-/// The paired hub's own identity key — its `/.well-known/did.json` DID,
-/// resolved. The `via` for web devices, and the recipient of a publish
-/// grant.
-pub async fn hub_key(client: &HubClient, resolver: &dyn DidResolver) -> Result<PublicKey, String> {
-    let doc = client
-        .did_doc("/.well-known/did.json")
-        .await
-        .map_err(|e| e.to_string())?;
-    let did = Did::parse(&doc.id).map_err(|e| e.to_string())?;
-    zim_did::resolve_pubkey(&did, resolver)
-        .await
-        .map_err(|e| e.to_string())
 }

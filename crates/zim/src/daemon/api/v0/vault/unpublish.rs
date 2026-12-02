@@ -10,7 +10,7 @@ use zim_core::vault::VaultId;
 
 use crate::daemon::api::client::ApiRequest;
 use crate::daemon::api::v0::vault::extractor::VaultHandle;
-use crate::daemon::api::v0::vault::publish::{gateway_url, paired_hub, PublishError};
+use crate::daemon::api::v0::vault::publish::{paired_hub, PublishError};
 use crate::ServiceState;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -30,13 +30,13 @@ pub async fn handler(
     VaultHandle { vault, .. }: VaultHandle,
     Json(_): Json<UnpublishRequest>,
 ) -> Result<impl IntoResponse, PublishError> {
-    let (session, client) = paired_hub(&state)?;
+    let client = paired_hub(&state)?;
     client
         .unpublish(vault.id())
         .await
         .map_err(|e| PublishError::Hub(e.to_string()))?;
     Ok(Json(UnpublishResponse {
-        url: gateway_url(&session, vault.id())?,
+        url: client.gateway_url(vault.id()),
     }))
 }
 

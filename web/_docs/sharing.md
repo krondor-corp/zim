@@ -67,6 +67,12 @@ A folder with an `index.html` shows that page; any other folder shows a
 file listing. Publishing from a device needs it signed in to the hub
 (`zim hub login`).
 
+> **Published pages run in a sandbox.** Scripts work, and pages can load
+> images, stylesheets and scripts from the vault with ordinary tags, but
+> they can't use browser storage (`localStorage`, `sessionStorage`,
+> IndexedDB) or cookies, and they can't `fetch` other files from the
+> vault. This keeps a published site from touching your hub account.
+
 Publishing lets the hub read the vault, but not change it, and it doesn't
 show up as a share. Anyone with the link can read everything in the
 vault, so publish only what you'd put on the open web.

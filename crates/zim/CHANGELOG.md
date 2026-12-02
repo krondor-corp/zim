@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/krondor-corp/zim/compare/zim-v0.1.4...zim-v0.1.5) - 2026-12-02
+
+### Added
+
+- *(hub)* publish a vault through the hub's public gateway ([#89](https://github.com/krondor-corp/zim/pull/89))
+- *(desktop)* Tauri app over the user's running zim daemon ([#87](https://github.com/krondor-corp/zim/pull/87))
+- *(daemon)* version history endpoints — vault log and read-at-height ([#61](https://github.com/krondor-corp/zim/pull/61))
+- *(daemon)* exclusive $ZIM_HOME/daemon.lock with discoverable port ([#56](https://github.com/krondor-corp/zim/pull/56))
+
+### Fixed
+
+- *(daemon)* uploads over 2 MB no longer fail with 413 ([#82](https://github.com/krondor-corp/zim/pull/82))
+- *(daemon)* drive launchd with modern launchctl verbs on macOS ([#80](https://github.com/krondor-corp/zim/pull/80))
+
+### Other
+
+- one EntryKind, owned by Entry; each surface owns its listing row ([#83](https://github.com/krondor-corp/zim/pull/83))
+- *(api)* type the hub wire (Device, VaultItem) with domain types ([#65](https://github.com/krondor-corp/zim/pull/65))
+- *(hub)* extract device-code login into a non-printing library flow ([#57](https://github.com/krondor-corp/zim/pull/57))
+
 ## [0.1.4](https://github.com/krondor-corp/zim/compare/zim-v0.1.3...zim-v0.1.4) - 2026-10-28
 
 ### Added

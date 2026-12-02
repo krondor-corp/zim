@@ -41,8 +41,13 @@ A window onto your running daemon: install the CLI above and start it
 curl -fLO https://github.com/krondor-corp/zim/releases/latest/download/zim-desktop_aarch64.dmg
 ```
 
-The macOS app isn't signed yet: the first time, right-click it in
-Applications and choose **Open**.
+The macOS app isn't signed by Apple yet, so macOS says it "is damaged and
+can't be opened". Drag it to Applications, then clear the quarantine flag
+once:
+
+```bash
+xattr -cr /Applications/zim.app
+```
 
 ### iOS
 

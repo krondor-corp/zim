@@ -189,7 +189,7 @@ jobs:
 
             Each is also attached under a fixed name (`zim-desktop_aarch64.dmg`, `zim-desktop_amd64.deb`, `zim-desktop_amd64.AppImage`), so `https://github.com/${{ github.repository }}/releases/latest/download/<name>` always fetches the newest.
 
-            The macOS builds aren't signed or notarized: on first launch, right-click the app and choose Open (Gatekeeper).
+            The macOS app isn't signed by Apple or notarized, so macOS calls it damaged: after dragging it to Applications, run `xattr -cr /Applications/zim.app` once.
 
             ### Install
 

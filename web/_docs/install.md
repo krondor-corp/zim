@@ -123,8 +123,13 @@ curl -fLO https://github.com/krondor-corp/zim/releases/latest/download/zim-deskt
 
 Older versions are on the [releases page](https://github.com/krondor-corp/zim/releases).
 
-The macOS app isn't signed yet: the first time, right-click it in
-Applications and choose **Open**, then confirm.
+The macOS app isn't signed by Apple yet, so macOS says it "is damaged and
+can't be opened". Drag it to Applications, then clear the quarantine flag
+once:
+
+```bash
+xattr -cr /Applications/zim.app
+```
 
 Keep the app and the CLI on the same release. The app checks the daemon's
 version when it starts and tells you if the two don't match. `zim update`

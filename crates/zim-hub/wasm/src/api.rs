@@ -28,6 +28,8 @@ use wasm_bindgen::prelude::*;
 use zim_api::hub::blob::WriteBlobResponse;
 use zim_api::hub::resolver::HttpDidResolver;
 use zim_api::hub::vault::{HeadResponse, LogResponse, WriteHeadBody};
+use zim_api::hub::{PublicationResponse, PublishBody};
+use zim_core::fs::Share;
 use zim_core::linked_data::Hash;
 use zim_core::vault::VaultId;
 use zim_crypto::PublicKey;
@@ -230,6 +232,54 @@ impl HubRequest for GetLog {
     }
     fn decode(bytes: Bytes) -> Result<LogResponse, String> {
         from_json(bytes)
+    }
+}
+
+fn mirror_route(base: &Url, id: VaultId) -> Url {
+    route(base, &format!("/api/v0/vaults/{id}/mirror"))
+}
+
+/// `GET /api/v0/vaults/{id}/mirror` — whether this account publishes it.
+pub(crate) struct GetMirror(pub VaultId);
+impl HubRequest for GetMirror {
+    type Response = PublicationResponse;
+    const AUTH: Auth = Auth::Bearer;
+    fn build_request(self, base: &Url, client: &Client) -> RequestBuilder {
+        client.get(mirror_route(base, self.0))
+    }
+    fn decode(bytes: Bytes) -> Result<PublicationResponse, String> {
+        from_json(bytes)
+    }
+}
+
+/// `PUT /api/v0/vaults/{id}/mirror` — publish with a detached share.
+pub(crate) struct PutMirror {
+    pub id: VaultId,
+    pub share: Share,
+}
+impl HubRequest for PutMirror {
+    type Response = ();
+    const AUTH: Auth = Auth::Bearer;
+    fn build_request(self, base: &Url, client: &Client) -> RequestBuilder {
+        client
+            .put(mirror_route(base, self.id))
+            .json(&PublishBody { share: self.share })
+    }
+    fn decode(bytes: Bytes) -> Result<(), String> {
+        no_body(bytes)
+    }
+}
+
+/// `DELETE /api/v0/vaults/{id}/mirror` — stop publishing.
+pub(crate) struct DeleteMirror(pub VaultId);
+impl HubRequest for DeleteMirror {
+    type Response = ();
+    const AUTH: Auth = Auth::Bearer;
+    fn build_request(self, base: &Url, client: &Client) -> RequestBuilder {
+        client.delete(mirror_route(base, self.0))
+    }
+    fn decode(bytes: Bytes) -> Result<(), String> {
+        no_body(bytes)
     }
 }
 

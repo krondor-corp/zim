@@ -44,6 +44,9 @@ pub mod cmd {
     pub const VAULT_MV: &str = "vault_mv";
     pub const VAULT_LOG: &str = "vault_log";
     pub const VAULT_SHARES: &str = "vault_shares";
+    pub const VAULT_PUBLICATION: &str = "vault_publication";
+    pub const VAULT_PUBLISH: &str = "vault_publish";
+    pub const VAULT_UNPUBLISH: &str = "vault_unpublish";
     pub const PEERS_LIST: &str = "peers_list";
 }
 
@@ -105,7 +108,8 @@ pub struct CreateVault {
     pub name: String,
 }
 
-/// An argument naming just a vault (`vault_head`).
+/// An argument naming just a vault (`vault_head`, `vault_shares`,
+/// `vault_publication`, `vault_publish`, `vault_unpublish`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultRef {
     pub vault: VaultId,

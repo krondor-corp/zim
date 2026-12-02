@@ -397,79 +397,58 @@ Returns newest first: `{"entries": [{"height": 12, "link": "...", "author": "<he
 Both accept an optional `"at": <height>` beside `path`; omitted reads the head.
 An unknown height returns 404.
 
-## Gateway Endpoints
+## Hub Gateway
 
-The gateway server provides read-only access to bucket contents:
+The hub serves *published* vaults, decrypted, to anyone with the link.
+Publishing hands the hub a read grant: a `Share` sealed to the hub's key
+that stays off the manifest (`Vault::detached_share`), so the hub reads
+every later version without joining the share set or gaining authority to
+author one. See [Vault Sharing](../architecture/vaults/sharing.md#publishing-through-the-hub).
 
-### GET /gw/:bucket_id/*file_path
+### GET /api/v0/vaults/:vault_id/mirror - Publication Status
 
-Serves files from a bucket. The bucket_id can be either:
-- A UUID for owned buckets
-- A share token for shared buckets
+Authenticated. `{ "published": true }` when the caller holds a grant on the
+vault (`zim_api::hub::PublicationRequest`). The link is the client's to
+build: `<hub>/gw/<vault_id>/`.
 
-```bash
-# Using dev API helper (recommended)
-./bin/dev api gw fetch 550e8400-... /           # List root directory (JSON)
-./bin/dev api gw fetch 550e8400-... /docs/      # List subdirectory
-./bin/dev api full fetch 550e8400-... /file.txt # Fetch file content
+### PUT /api/v0/vaults/:vault_id/mirror - Publish
 
-# Direct curl (if needed)
-curl http://localhost:8080/gw/550e8400-.../
-curl http://localhost:8080/gw/550e8400-.../path/to/file.txt
-```
+Authenticated (`RequireUser`). Body: `{ "share": <Share sealed to the hub's key> }`
+(`zim_api::hub::PublishRequest`). Replies `204`. Publishing again
+replaces the caller's grant.
 
-Query parameters:
-- `download=true` - Force download with Content-Disposition: attachment
-- `viewer=true` - Show file in viewer UI instead of rendering HTML/Markdown
-- `deep=true` - Recursively list all files (for directories)
-- `at=<hash>` - Access a specific version by content hash
-- `w=<pixels>` - Resize image to target width (maintains aspect ratio if `h` omitted)
-- `h=<pixels>` - Resize image to target height (optional, used with `w`)
-- `q=<1-100>` - Output quality for JPEG/WebP (default: 80)
+- `400` — the share isn't sealed to this hub's key.
+- `404` — the hub holds the vault and the caller owns no shareholder key on it.
 
-#### Image Transform
+The hub then pulls the vault from the caller's enrolled daemons, accepts
+pushes for it from the caller's devices, and keeps it current through its
+periodic sweep.
 
-The gateway supports on-the-fly image resizing and quality adjustment for image files (`image/jpeg`, `image/png`, `image/webp`, `image/gif`):
+### DELETE /api/v0/vaults/:vault_id/mirror - Unpublish
 
-```bash
-# Resize to 400px wide (aspect ratio maintained)
-curl http://localhost:8080/gw/550e8400-.../photos/beach.jpg?w=400
+Authenticated. Drops the caller's grant. `204`, or `404` when there was none.
 
-# Resize to exact dimensions
-curl http://localhost:8080/gw/550e8400-.../photos/beach.jpg?w=400&h=300
+### GET /gw/:vault_id/*path - Read a Published Vault
 
-# Lower quality (smaller file size)
-curl http://localhost:8080/gw/550e8400-.../photos/beach.jpg?w=400&q=75
-```
-
-Constraints:
-- `w` and `h` are capped at 4096px. Values of 0 or above 4096 return 400 Bad Request.
-- `q` must be 1-100. Values outside this range return 400 Bad Request.
-- Transform params are ignored for non-image files.
-- Output format matches input format.
-
-#### Response Cache
-
-The gateway includes a two-tier response cache that eliminates repeated tree traversal and decryption:
-
-- **Layer 1 (Path Index)**: Maps `(bucket_id, height, path, transform_params)` to a content hash. Stored in SQLite.
-- **Layer 2 (Content Store)**: Maps content hash to decrypted/transformed bytes. Content-addressed and naturally deduplicated.
-
-On cache hit, responses are served directly without mount traversal or decryption. Cached and transformed responses include `Cache-Control: public, max-age=31536000, immutable`.
-
-A background actor periodically evicts old entries based on configurable policies (version retention, size limits, TTL).
-
-### GET /gw/:bucket_id/published/:path
-
-Serves a published file or folder listing. The gateway checks `manifest.published_set` for a matching `PublicEntry` and decrypts the target node using the entry's secret.
+Public. A file is served with its mime type; a folder serves its
+`index.html` when present, else an HTML listing. `/gw/:vault_id` and
+folders without a trailing slash redirect to the slash form so relative
+links resolve.
 
 ```bash
-curl http://localhost:8080/gw/550e8400-e29b-41d4-a716-446655440000/published/docs/intro.txt
+curl http://localhost:8080/gw/<vault_id>/
+curl http://localhost:8080/gw/<vault_id>/notes/today.md
 ```
 
-Response codes:
-- `200` — success, returns decrypted file content (or directory listing for Folder entries)
-- `404` — bucket not found or path not in `published_set`
+A grant counts while its user owns a shareholder key on the head manifest.
+Revoking any share re-seeds the root lineage, after which older grants no
+longer open the head and the vault reads as unpublished (`404`) until it is
+published again.
+
+Every response carries `Content-Security-Policy: sandbox allow-scripts
+allow-forms allow-popups allow-downloads` and `X-Content-Type-Options:
+nosniff`: published pages run in an opaque origin with no access to the
+hub's session cookie, API, or stored browser keys.
 
 ### POST /api/v0/buckets/:bucket_id/append (Relay)
 

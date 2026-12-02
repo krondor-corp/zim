@@ -1,7 +1,9 @@
-//! `/api/v0/vaults/{vault_id}/...` — per-vault ciphertext + log endpoints.
+//! `/api/v0/vaults/{vault_id}/...` — per-vault ciphertext + log endpoints,
+//! and the vault's public-gateway grant.
 
 pub mod head;
 pub mod log;
+pub mod mirror;
 pub mod write_head;
 
 use axum::routing::{get, post};
@@ -14,5 +16,11 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/:vault_id/head", get(head::handler))
         .route("/:vault_id/head", post(write_head::handler))
         .route("/:vault_id/log", get(log::handler))
+        .route(
+            "/:vault_id/mirror",
+            get(mirror::status)
+                .put(mirror::publish)
+                .delete(mirror::unpublish),
+        )
         .with_state(state)
 }

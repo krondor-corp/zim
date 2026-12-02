@@ -13,7 +13,8 @@ decrypted working tree, blob storage, and a history index.
 - `zim` supplies daemon orchestration, DID resolution, HTTP operations, and
   optional long-lived FUSE writers.
 - `zim-hub` mirrors signed manifests and ciphertext without opening vaults or
-  recovering their secrets.
+  recovering their secrets, except a vault its owner publishes through the
+  hub's gateway (see [Sharing](sharing.md#publishing-through-the-hub)).
 
 `zim-peer::Vault<L>` is only an alias for
 `zim_core::vault::Vault<BlobsProvider, L>`; there is one vault abstraction.

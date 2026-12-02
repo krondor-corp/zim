@@ -63,11 +63,41 @@ Inbound announcements pass through `AcceptPolicy` before a pull begins:
 
 - A daemon accepts an update for an existing vault, or a new vault from a known
   contact.
-- A hub requires both the sender and hosted recipient to be enrolled devices.
+- A hub requires both the sender and hosted recipient to be enrolled devices,
+  or that the sender belongs to a user who published the vault.
 - Blob connections are gated separately by the same policy boundary.
 
 HTTP read authorization at the hub checks whether one of the authenticated
 user's registered keys is a shareholder in the current manifest.
+
+## Publishing Through the Hub
+
+A shareholder can publish a vault through the hub's public gateway
+(`/gw/<vault_id>/…`). Publishing seals the current root ratchet state to the
+hub's key as a *detached* share (`Vault::detached_share`) and hands it to the
+hub, which stores it in its own database. It never enters the manifest:
+
+- The hub reads every later version: it steps the sealed state forward to
+  the head's height (`Vault::open_with_share`).
+- The hub is not a shareholder, so no version it signs would be accepted.
+  Publishing confers read access only.
+- Revoking any share re-seeds the root lineage, so the grant stops opening
+  new versions. The vault reads as unpublished until someone publishes
+  again. Versions the hub already read stay readable to it, as with any
+  revoked holder.
+- A grant counts only while its user owns a shareholder key on the head.
+
+The hub holds a published vault even when no hosted key is a recipient: it
+pulls it from the publisher's daemons when the grant arrives, accepts their
+pushes for it, and its periodic sweep keeps it current. Only whole vaults
+are published; a subtree's latest location is wrapped in parent directories
+the hub can't read.
+
+Every client publishes the same way: the CLI and the desktop app through the
+daemon (`/publish`, `/unpublish`, `/publication`), the hub's web app through
+the SDK (`WasmFs::publish`, which seals in the browser). The vault Details
+panel shows whether the signed-in account publishes the vault (the hub's
+`GET …/mirror`), with the link and an Unpublish button.
 
 Trusted-contact records still exist, but automatic trusted-contact sharing is
 not wired — genesis shares come from the hub's account roster, not the address

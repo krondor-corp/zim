@@ -235,10 +235,61 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         secret_key: &PrivateKey,
     ) -> Result<Self, VaultError<L::Error>> {
         let manifest: Manifest = blobs.get_cbor(&head_link).await?;
-
-        let owner_pubkey = secret_key.public();
         let root_ratchet = manifest.root_ratchet_for(secret_key)?;
+        Self::load(
+            id,
+            manifest,
+            head_link,
+            root_ratchet,
+            blobs,
+            log,
+            secret_key,
+        )
+        .await
+    }
 
+    /// Open the vault at its current head through a share that is *not*
+    /// on the manifest — one the holder keeps for itself.
+    ///
+    /// The hub's public mirror reads this way: a publisher seals the root
+    /// state to the hub's key ([`Self::detached_share`]) and hands it
+    /// over, so the hub can derive every later root key without ever
+    /// joining the share set. Not being a shareholder, it can't author a
+    /// version anyone accepts. A revocation re-seeds the root lineage and
+    /// the share stops opening anything newer (a decrypt error here).
+    pub async fn open_with_share(
+        id: VaultId,
+        blobs: B,
+        log: L,
+        secret_key: &PrivateKey,
+        share: &Share,
+    ) -> Result<Self, VaultError<L::Error>> {
+        let head = log.head(id, None).await?;
+        let manifest: Manifest = blobs.get_cbor(&head.link).await?;
+        let root_ratchet = share.root_ratchet_at(secret_key, manifest.height())?;
+        Self::load(
+            id,
+            manifest,
+            head.link,
+            root_ratchet,
+            blobs,
+            log,
+            secret_key,
+        )
+        .await
+    }
+
+    /// Materialise the tree of `manifest` under `root_ratchet`.
+    async fn load(
+        id: VaultId,
+        manifest: Manifest,
+        head_link: Link,
+        root_ratchet: EntryRatchet,
+        blobs: B,
+        log: L,
+        secret_key: &PrivateKey,
+    ) -> Result<Self, VaultError<L::Error>> {
+        let owner_pubkey = secret_key.public();
         let fs = Fs::load_tree(
             manifest.root(),
             root_ratchet.clone(),
@@ -454,6 +505,20 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         let share = Share::seal(&self.root_ratchet, &client, self.manifest.height(), via)?;
         self.manifest.add_share(client, share);
         Ok(())
+    }
+
+    /// Seal this version's root state to `recipient` *without* adding
+    /// it to the manifest: a read capability from here onward that
+    /// confers no authority over the share set. Opened with
+    /// [`Self::open_with_share`].
+    #[allow(clippy::result_large_err)]
+    pub fn detached_share(&self, recipient: &PublicKey) -> Result<Share, VaultError<L::Error>> {
+        Ok(Share::seal(
+            &self.root_ratchet,
+            recipient,
+            self.manifest.height(),
+            None,
+        )?)
     }
 
     /// A revoked holder has the root ratchet state and could derive every

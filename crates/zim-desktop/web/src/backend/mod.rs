@@ -17,6 +17,7 @@ use async_trait::async_trait;
 use js_sys::{Reflect, Uint8Array};
 use serde::Serialize;
 use zim_api::hub::{Device, VaultItem};
+use zim_api::Url;
 use zim_core::fs::{AbsPath, EntryKind, ShareInfo};
 use zim_core::vault::{Access, VaultId, VaultInfo, VersionSummary};
 use zim_desktop_ipc::{
@@ -258,6 +259,24 @@ impl OpenVault for DesktopVault {
             })
         });
         self.mutate(cmd::VAULT_MV, args).await
+    }
+
+    async fn publication(&self) -> std::result::Result<Option<Url>, String> {
+        call(cmd::VAULT_PUBLICATION, &VaultRef { vault: self.id })
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn publish(&self) -> std::result::Result<Url, String> {
+        call(cmd::VAULT_PUBLISH, &VaultRef { vault: self.id })
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn unpublish(&self) -> std::result::Result<(), String> {
+        call(cmd::VAULT_UNPUBLISH, &VaultRef { vault: self.id })
+            .await
+            .map_err(|e| e.to_string())
     }
 }
 

@@ -824,3 +824,74 @@ async fn alice_sees_which_files_changed_since_an_old_version() {
         .unwrap();
     assert!(!dir.is_same_file_revision(&dir));
 }
+
+#[tokio::test]
+async fn a_detached_share_reads_every_later_version_without_joining_the_vault() {
+    // Alice publishes her vault to a hub: she seals the root state to the
+    // hub's key but keeps the hub off the manifest.
+    let blobs = MemBlobs::default();
+    let log = MemLog::default();
+    let alice = PrivateKey::generate();
+    let hub = PrivateKey::generate();
+    let mut vault = Vault::init("site".to_string(), &alice, blobs.clone(), log.clone())
+        .await
+        .expect("init");
+    let id = vault.id();
+    let grant = vault.detached_share(&hub.public()).expect("seal to hub");
+    assert!(vault.manifest().get_share(&hub.public()).is_none());
+
+    // Alice keeps writing after she published.
+    vault
+        .fs()
+        .add(&AbsPath::new("/index.html").unwrap(), Cursor::new(b"hello"))
+        .await
+        .unwrap();
+    vault.save().await.expect("save 1");
+
+    // The hub reads the new version through its grant…
+    let mirror = Vault::open_with_share(id, blobs.clone(), log.clone(), &hub, &grant)
+        .await
+        .expect("hub opens through its grant");
+    let page = mirror
+        .fs()
+        .cat(&AbsPath::new("/index.html").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(page, b"hello");
+
+    // …but it is no member: a plain open finds no share for it.
+    let as_member: Result<Vault<MemBlobs, MemLog>, _> =
+        Vault::open(id, blobs.clone(), log.clone(), &hub).await;
+    assert!(matches!(
+        as_member,
+        Err(VaultError::Share(ShareError::NotFound))
+    ));
+}
+
+#[tokio::test]
+async fn revoking_anyone_retires_a_detached_share() {
+    // Alice publishes, then revokes Bob. The re-seeded lineage cuts the
+    // hub off too: it can no longer open the head.
+    let blobs = MemBlobs::default();
+    let log = MemLog::default();
+    let alice = PrivateKey::generate();
+    let bob = PrivateKey::generate();
+    let hub = PrivateKey::generate();
+    let mut vault = Vault::init("site".to_string(), &alice, blobs.clone(), log.clone())
+        .await
+        .expect("init");
+    let id = vault.id();
+    vault.add_share(bob.public()).expect("grant bob");
+    vault.save().await.expect("save 1");
+    let grant = vault.detached_share(&hub.public()).expect("seal to hub");
+
+    vault.remove_share(bob.public()).expect("revoke bob");
+    vault.save().await.expect("save 2 on the new lineage");
+
+    let result: Result<Vault<MemBlobs, MemLog>, _> =
+        Vault::open_with_share(id, blobs, log, &hub, &grant).await;
+    assert!(
+        result.is_err(),
+        "a re-seeded vault must not open for the hub"
+    );
+}

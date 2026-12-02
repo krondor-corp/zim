@@ -8,9 +8,13 @@ use zim_crypto::{PrivateKey, PublicKey};
 
 use crate::{ApiError, Client};
 
+use zim_core::fs::Share;
+use zim_core::vault::VaultId;
+
 use super::devices::{Device, DevicesRequest};
 use super::did_doc::{DidDoc, DidDocRequest};
 use super::jwt;
+use super::mirror::{PublicationRequest, PublishRequest, UnpublishRequest};
 
 pub struct HubClient {
     client: Client,
@@ -44,6 +48,27 @@ impl HubClient {
     /// `GET /api/v0/devices` — the account's device roster.
     pub async fn devices(&self) -> Result<Vec<Device>, ApiError> {
         Ok(self.client.call(DevicesRequest).await?.devices)
+    }
+
+    /// `GET /api/v0/vaults/{id}/mirror` — whether this account publishes
+    /// the vault through the hub's gateway.
+    pub async fn is_published(&self, vault_id: VaultId) -> Result<bool, ApiError> {
+        Ok(self
+            .client
+            .call(PublicationRequest { vault_id })
+            .await?
+            .published)
+    }
+
+    /// `PUT /api/v0/vaults/{id}/mirror` — publish the vault through the
+    /// hub's gateway with `share`, sealed to the hub's key.
+    pub async fn publish(&self, vault_id: VaultId, share: Share) -> Result<(), ApiError> {
+        self.client.call(PublishRequest { vault_id, share }).await
+    }
+
+    /// `DELETE /api/v0/vaults/{id}/mirror` — stop publishing the vault.
+    pub async fn unpublish(&self, vault_id: VaultId) -> Result<(), ApiError> {
+        self.client.call(UnpublishRequest { vault_id }).await
     }
 
     /// Fetch a DID document by absolute path (public, no auth).

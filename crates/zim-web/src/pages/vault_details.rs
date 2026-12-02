@@ -1,5 +1,6 @@
 //! The vault Details panel: manifest metadata + shareholders, flagging
-//! which keys are the signed-in user's own enrolled devices.
+//! which keys are the signed-in user's own enrolled devices, and whether
+//! the vault is published through the hub's public gateway.
 
 use yew::prelude::*;
 
@@ -8,6 +9,10 @@ use zim_core::vault::VaultInfo;
 use zim_crypto::PublicKey;
 
 use zim_api::hub::{Device, DeviceKind};
+use zim_api::Url;
+
+use crate::backend::VaultBackend;
+use crate::components::copy_button;
 
 pub(crate) fn details_panel(meta: &VaultInfo, devices: &[Device], web_did: &str) -> Html {
     html! {
@@ -70,5 +75,109 @@ pub(crate) fn own_label(d: &Device) -> String {
         Some(l) if !l.is_empty() => l.clone(),
         _ if d.kind == DeviceKind::Web => "your web key".to_string(),
         _ => "your daemon".to_string(),
+    }
+}
+
+/// Where publishing stands, as the Publish section shows it.
+#[derive(Clone, PartialEq)]
+enum Publication {
+    Loading,
+    Unpublished,
+    Published(Url),
+    /// A publish or unpublish is in flight.
+    Working,
+    Failed(String),
+}
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct PublishingProps {
+    pub backend: VaultBackend,
+}
+
+/// The Publish section: publish the open vault through the hub's public
+/// gateway, show the link while it is, and unpublish. Key it by vault so
+/// switching vaults starts over.
+#[function_component(Publishing)]
+pub(crate) fn publishing(props: &PublishingProps) -> Html {
+    let state = use_state(|| Publication::Loading);
+    {
+        let backend = props.backend.clone();
+        let state = state.clone();
+        use_effect_with((), move |_| {
+            yew::platform::spawn_local(async move {
+                state.set(match backend.publication().await {
+                    Ok(Some(url)) => Publication::Published(url),
+                    Ok(None) => Publication::Unpublished,
+                    Err(e) => Publication::Failed(e),
+                });
+            });
+            || ()
+        });
+    }
+
+    let publish = {
+        let backend = props.backend.clone();
+        let state = state.clone();
+        Callback::from(move |_: MouseEvent| {
+            let backend = backend.clone();
+            let state = state.clone();
+            state.set(Publication::Working);
+            yew::platform::spawn_local(async move {
+                state.set(match backend.publish().await {
+                    Ok(url) => Publication::Published(url),
+                    Err(e) => Publication::Failed(e),
+                });
+            });
+        })
+    };
+    let unpublish = {
+        let backend = props.backend.clone();
+        let state = state.clone();
+        Callback::from(move |_: MouseEvent| {
+            let backend = backend.clone();
+            let state = state.clone();
+            state.set(Publication::Working);
+            yew::platform::spawn_local(async move {
+                state.set(match backend.unpublish().await {
+                    Ok(()) => Publication::Unpublished,
+                    Err(e) => Publication::Failed(e),
+                });
+            });
+        })
+    };
+
+    let body = match &*state {
+        Publication::Loading => html! { <span class="muted">{ "Loading\u{2026}" }</span> },
+        Publication::Working => html! { <span class="muted">{ "Working\u{2026}" }</span> },
+        Publication::Unpublished => html! {
+            <>
+                <p class="muted" style="margin:0 0 0.6rem;font-size:0.85rem;">
+                    { "Anyone with the link can read every file in this vault, and it stays current as the vault changes." }
+                </p>
+                <button type="button" class="dialog__btn dialog__btn--primary" onclick={publish}>{ "Publish" }</button>
+            </>
+        },
+        Publication::Published(url) => html! {
+            <>
+                <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.6rem;">
+                    <a href={url.to_string()} target="_blank" rel="noopener noreferrer"
+                        style="font-size:0.8rem;word-break:break-all;flex:1;">{ url.to_string() }</a>
+                    { copy_button(url.as_str()) }
+                </div>
+                <button type="button" class="dialog__btn" onclick={unpublish}>{ "Unpublish" }</button>
+            </>
+        },
+        Publication::Failed(e) => html! {
+            <>
+                <p style="margin:0 0 0.6rem;font-size:0.85rem;color:hsl(var(--destructive));word-break:break-word;">{ e.clone() }</p>
+                <button type="button" class="dialog__btn" onclick={publish}>{ "Publish" }</button>
+            </>
+        },
+    };
+    html! {
+        <div class="card vault-details" style="padding:1rem;">
+            <h3 style="font-size:0.9rem;margin:0 0 0.5rem;">{ "Publish" }</h3>
+            { body }
+        </div>
     }
 }

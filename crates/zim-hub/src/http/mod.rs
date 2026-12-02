@@ -1,6 +1,7 @@
 pub mod api;
 pub mod auth;
 pub mod canonical_host;
+pub mod gateway;
 pub mod health;
 pub mod html;
 pub mod spa;
@@ -55,6 +56,8 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/auth", auth::router(state.clone()))
         // Verification URLs minted before approval moved to `/auth/device`.
         .route("/device", get(auth::device::legacy_redirect))
+        // Published vaults, decrypted, for anyone with the link.
+        .nest("/gw", gateway::router(state.clone()))
         // JSON API — the SPA's whole backend (incl. /api/v0/admin).
         .nest("/api", api::router(state.clone()))
         // The Yew SPA owns everything else: `/`, `/v/:id`, `/settings`,

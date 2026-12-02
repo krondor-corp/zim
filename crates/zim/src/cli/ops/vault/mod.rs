@@ -20,9 +20,11 @@ pub mod log;
 pub mod ls;
 pub mod mkdir;
 pub mod mv;
+pub mod publish;
 pub mod rm;
 pub mod shares;
 pub mod sync;
+pub mod unpublish;
 
 /// Normalise a user-supplied vault path to an absolute one before it
 /// crosses the API boundary. The server is strict (`AbsPath::new`
@@ -71,6 +73,11 @@ pub enum Vault {
     Shares(shares::Shares),
     /// Pull from a peer.
     Sync(sync::Sync),
+    /// Publish through your hub's public gateway: anyone with the link
+    /// can read the vault, now and as it changes.
+    Publish(publish::Publish),
+    /// Stop publishing through your hub's gateway.
+    Unpublish(unpublish::Unpublish),
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -88,6 +95,8 @@ pub enum VaultOutput {
     Mv(mv::MvOutput),
     Shares(shares::OpOutput),
     Sync(sync::SyncOutput),
+    Publish(publish::PublishOutput),
+    Unpublish(unpublish::UnpublishOutput),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -116,6 +125,10 @@ pub enum VaultError {
     Shares(#[from] shares::OpError),
     #[error(transparent)]
     Sync(#[from] sync::SyncError),
+    #[error(transparent)]
+    Publish(#[from] publish::PublishError),
+    #[error(transparent)]
+    Unpublish(#[from] unpublish::UnpublishError),
 }
 
 #[async_trait]
@@ -142,6 +155,8 @@ impl Op for Vault {
             Vault::Mv(c) => VaultOutput::Mv(c.run(c.build_context().await?).await?),
             Vault::Shares(c) => VaultOutput::Shares(c.run(c.build_context().await?).await?),
             Vault::Sync(c) => VaultOutput::Sync(c.run(c.build_context().await?).await?),
+            Vault::Publish(c) => VaultOutput::Publish(c.run(c.build_context().await?).await?),
+            Vault::Unpublish(c) => VaultOutput::Unpublish(c.run(c.build_context().await?).await?),
         })
     }
 }
@@ -161,6 +176,8 @@ impl fmt::Display for VaultOutput {
             VaultOutput::Mv(o) => write!(f, "{o}"),
             VaultOutput::Shares(o) => write!(f, "{o}"),
             VaultOutput::Sync(o) => write!(f, "{o}"),
+            VaultOutput::Publish(o) => write!(f, "{o}"),
+            VaultOutput::Unpublish(o) => write!(f, "{o}"),
         }
     }
 }

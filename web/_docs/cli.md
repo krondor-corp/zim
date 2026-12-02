@@ -58,6 +58,13 @@ offline). To pull from a specific peer on demand:
 zim vault sync notes <peer>
 ```
 
+To publish a vault as a public, read-only link through your hub:
+
+```bash
+zim vault publish notes      # prints the link
+zim vault unpublish notes
+```
+
 ## Peers
 
 Your local address book maps nicknames to public keys, so you can use

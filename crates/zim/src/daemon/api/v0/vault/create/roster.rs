@@ -40,12 +40,8 @@ pub async fn account_devices(state: &ServiceState) -> Result<Vec<DeviceShare>, R
 
     // Only resolve the hub's own key when a web device needs it as `via`.
     let hub_key = if devices.iter().any(is_web) {
-        let doc = client
-            .did_doc("/.well-known/did.json")
-            .await
-            .map_err(|e| hub(&e))?;
-        let did = Did::parse(&doc.id).map_err(|e| hub(&e))?;
-        let key = zim_did::resolve_pubkey(&did, state.resolver().as_ref())
+        let key = client
+            .hub_key(state.resolver().as_ref())
             .await
             .map_err(|e| hub(&e))?;
         Some(key)

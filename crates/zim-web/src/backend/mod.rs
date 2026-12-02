@@ -13,6 +13,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use yew::prelude::*;
 use zim_api::hub::{Device, VaultItem};
+use zim_api::Url;
 use zim_core::fs::EntryKind;
 use zim_core::vault::{VaultId, VaultInfo, VersionSummary};
 
@@ -58,6 +59,14 @@ pub trait OpenVault {
     async fn mkdir(&self, path: &str) -> Result<(), String>;
     async fn rm(&self, path: &str) -> Result<(), String>;
     async fn mv(&self, from: &str, to: &str) -> Result<(), String>;
+    /// Where the hub's public gateway serves this vault, when this
+    /// account publishes it.
+    async fn publication(&self) -> Result<Option<Url>, String>;
+    /// Publish through the hub's public gateway: anyone with the
+    /// returned link can read the vault, as it changes.
+    async fn publish(&self) -> Result<Url, String>;
+    /// Stop publishing through the hub's gateway.
+    async fn unpublish(&self) -> Result<(), String>;
 }
 
 /// A vault as it was at one height. There is no write: restoring is a
@@ -198,6 +207,18 @@ impl VaultBackend {
 
     pub async fn mv(&self, from: String, to: String) -> Result<(), String> {
         self.vault()?.mv(&from, &to).await
+    }
+
+    pub async fn publication(&self) -> Result<Option<Url>, String> {
+        self.vault()?.publication().await
+    }
+
+    pub async fn publish(&self) -> Result<Url, String> {
+        self.vault()?.publish().await
+    }
+
+    pub async fn unpublish(&self) -> Result<(), String> {
+        self.vault()?.unpublish().await
     }
 
     /// The open vault, cloned out so no borrow is held across an await.

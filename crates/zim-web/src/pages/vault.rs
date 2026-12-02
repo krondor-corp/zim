@@ -24,7 +24,7 @@ use crate::nav::shows_detail;
 use crate::pages::vault_autosave::{
     drain, settled, use_lifecycle_flush, Queue, SaveEvent, SaveState, AUTOSAVE_MS,
 };
-use crate::pages::vault_details::details_panel;
+use crate::pages::vault_details::{details_panel, Publishing};
 use crate::pages::vault_editor::EditorPane;
 use crate::pages::vault_file::{load_file, OpenAction, OpenState, SYNC_RETRIES, SYNC_RETRY_MS};
 use crate::pages::vault_history::{HistoryView, Restore};
@@ -1019,7 +1019,12 @@ pub fn vault_tree(props: &Props) -> Html {
                         {
                             match &*meta {
                                 None => html! { <div class="vault-details muted">{ "Loading\u{2026}" }</div> },
-                                Some(m) => details_panel(m, &devices, &web_did),
+                                Some(m) => html! {
+                                    <>
+                                        { details_panel(m, &devices, &web_did) }
+                                        <Publishing key={m.id.to_string()} backend={backend.clone()} />
+                                    </>
+                                },
                             }
                         }
                     </div>

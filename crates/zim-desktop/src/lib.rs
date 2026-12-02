@@ -9,6 +9,7 @@
 //! - [`login`] — hub device-code login commands
 //! - [`vault`] — vault commands proxying the daemon's typed client
 //! - [`history`] — the version chain and shareholders (read-only)
+//! - [`publish`] — publishing a vault through the hub's gateway
 //! - [`peers`] — the daemon's contacts
 
 mod boot;
@@ -19,6 +20,7 @@ mod error;
 mod history;
 mod login;
 mod peers;
+mod publish;
 mod state;
 mod vault;
 
@@ -53,6 +55,9 @@ pub fn run() {
             vault::vault_mv,
             history::vault_log,
             history::vault_shares,
+            publish::vault_publication,
+            publish::vault_publish,
+            publish::vault_unpublish,
             peers::peers_list,
         ])
         .run(tauri::generate_context!())

@@ -18,10 +18,13 @@ pub mod log;
 pub mod ls;
 pub mod mkdir;
 pub mod mv;
+pub mod publication;
+pub mod publish;
 pub mod rm;
 pub mod share;
 pub mod shares;
 pub mod sync;
+pub mod unpublish;
 pub mod unshare;
 
 use crate::ServiceState;
@@ -47,6 +50,9 @@ fn per_vault(state: ServiceState) -> Router<ServiceState> {
         .route("/share", post(share::handler))
         .route("/shares", post(shares::handler))
         .route("/unshare", post(unshare::handler))
+        .route("/publication", post(publication::handler))
+        .route("/publish", post(publish::handler))
+        .route("/unpublish", post(unpublish::handler))
         .route("/sync", post(sync::handler))
         .with_state(state)
 }

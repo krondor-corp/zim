@@ -17,6 +17,7 @@ use reqwest::{Client, StatusCode};
 use url::Url;
 use wasm_bindgen::prelude::*;
 
+use zim_api::hub::mirror::{self, PublicationRequest, PublishRequest, UnpublishRequest};
 use zim_core::blobs::{BlobError, BlobStore};
 use zim_core::linked_data::{Hash, Link};
 use zim_core::vault::log::{Head, VaultLog, VaultLogError};
@@ -217,6 +218,7 @@ impl VaultLog for HubVaultLog {
 #[wasm_bindgen]
 pub struct WasmFs {
     vault: Vault<HubBlobStore, HubVaultLog>,
+    base: Url,
 }
 
 pub(crate) fn session_key() -> Result<zim_crypto::PrivateKey, JsError> {
@@ -246,12 +248,12 @@ impl WasmFs {
         let vault = Vault::open(
             id,
             HubBlobStore::new(base.clone()),
-            HubVaultLog::new(base),
+            HubVaultLog::new(base.clone()),
             &pk,
         )
         .await
         .map_err(|e| JsError::new(&format!("open: {e}")))?;
-        Ok(WasmFs { vault })
+        Ok(WasmFs { vault, base })
     }
 
     pub fn id(&self) -> VaultId {
@@ -266,6 +268,58 @@ impl WasmFs {
     /// List a directory: each entry's name and kind.
     pub async fn ls(&self, path: &str) -> Result<Vec<(String, EntryKind)>, JsError> {
         read::ls(self.vault.fs(), path).await
+    }
+
+    /// Where the hub's public gateway serves this vault.
+    pub fn gateway_url(&self) -> Url {
+        mirror::gateway_url(&self.base, self.vault.id())
+    }
+
+    /// Whether this account publishes the vault through the hub's gateway.
+    pub async fn is_published(&self) -> Result<bool, JsError> {
+        api::call(
+            &self.base,
+            &Client::new(),
+            PublicationRequest {
+                vault_id: self.vault.id(),
+            },
+        )
+        .await
+        .map(|r| r.published)
+        .map_err(|e| JsError::new(&format!("publication: {e}")))
+    }
+
+    /// Publish through the hub's gateway: seal this version's root state
+    /// to the hub's key as a detached share (off the manifest, so the hub
+    /// reads every later version but can't author one) and hand it over.
+    pub async fn publish(&self) -> Result<(), JsError> {
+        let hub = api::resolve_hub_key(&self.base)
+            .await
+            .map_err(|e| JsError::new(&format!("resolve hub key: {e}")))?;
+        let share = self
+            .vault
+            .detached_share(&hub)
+            .map_err(|e| JsError::new(&format!("seal to the hub: {e}")))?;
+        let req = PublishRequest {
+            vault_id: self.vault.id(),
+            share,
+        };
+        api::call(&self.base, &Client::new(), req)
+            .await
+            .map_err(|e| JsError::new(&format!("publish: {e}")))
+    }
+
+    /// Stop publishing through the hub's gateway.
+    pub async fn unpublish(&self) -> Result<(), JsError> {
+        api::call(
+            &self.base,
+            &Client::new(),
+            UnpublishRequest {
+                vault_id: self.vault.id(),
+            },
+        )
+        .await
+        .map_err(|e| JsError::new(&format!("unpublish: {e}")))
     }
 }
 
@@ -311,7 +365,7 @@ impl WasmFs {
             owner_via,
             &shares,
             HubBlobStore::new(base.clone()),
-            HubVaultLog::new(base),
+            HubVaultLog::new(base.clone()),
         )
         .await
         .map_err(|e| JsError::new(&format!("init: {e}")))?;
@@ -323,7 +377,7 @@ impl WasmFs {
             )
             .into(),
         );
-        Ok(WasmFs { vault })
+        Ok(WasmFs { vault, base })
     }
 
     /// Read and decrypt a file's plaintext bytes. When the tree points at

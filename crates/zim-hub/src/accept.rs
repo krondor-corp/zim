@@ -11,6 +11,9 @@
 //! - **sender ∈ controlled devices** — the pusher is a device enrolled
 //!   to the hub.
 //!
+//! Or, for a vault published through the gateway: the sender is a device
+//! of a user who published it. The hub holds that vault for itself.
+//!
 //! Gating the recipient (not just the sender) is what lets same-hub
 //! cross-user sharing work — Alice's enrolled daemon pushing a share to
 //! Bob's enrolled browser is accepted because both are hosted, while a
@@ -25,7 +28,7 @@ use async_trait::async_trait;
 use zim_crypto::PublicKey;
 use zim_peer::{AcceptPolicy, IncomingSync};
 
-use crate::database::models::UserPeer;
+use crate::database::models::{UserPeer, VaultMirror};
 use crate::database::Database;
 
 pub struct HubAcceptPolicy {
@@ -50,6 +53,21 @@ impl HubAcceptPolicy {
     }
 }
 
+impl HubAcceptPolicy {
+    /// Whether the sender's owner published this vault through the
+    /// gateway — the hub holds a published vault even when no hosted key
+    /// is its recipient. A lookup failure is treated as "no".
+    async fn published_by(&self, sync: &IncomingSync) -> bool {
+        match VaultMirror::published_by_device(sync.vault_id, &sync.sender, &self.db).await {
+            Ok(published) => published,
+            Err(e) => {
+                tracing::warn!(vault_id = %sync.vault_id, "vault_mirrors lookup failed: {e}");
+                false
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl AcceptPolicy for HubAcceptPolicy {
     async fn accept_blob(&self, sender: &PublicKey) -> bool {
@@ -63,7 +81,7 @@ impl AcceptPolicy for HubAcceptPolicy {
         // control. Both must be enrolled.
         let recipient_ok = self.enrolled(&sync.recipient).await;
         let sender_ok = self.enrolled(&sync.sender).await;
-        let accepted = recipient_ok && sender_ok;
+        let accepted = (recipient_ok && sender_ok) || self.published_by(sync).await;
         if !accepted {
             tracing::info!(
                 sender = %sync.sender.to_hex(),

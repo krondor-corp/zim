@@ -29,7 +29,8 @@ and relays only ciphertext.
 
 ## What the hub cannot do
 
-- Decrypt your vault content (it never holds a vault secret).
+- Decrypt your vault content (it never holds a vault secret), unless you
+  publish a vault, which hands the hub read access to that vault only.
 - Decrypt your web key (that needs your passphrase, which it never sees).
 - Impersonate you to other peers (that needs your device's private key).
 
@@ -38,7 +39,7 @@ and relays only ciphertext.
 The hub runs as a peer that pins **ciphertext** for your vaults, so your
 data stays available and syncs between your devices even when some are
 offline. It is a durability and rendezvous point, not a member of your
-vaults — it cannot read anything it stores.
+vaults — it cannot read anything it stores, except vaults you publish.
 
 You are trusting the hub for availability and for your account roster
 (which devices belong to you). It is a trusted coordinator by design;

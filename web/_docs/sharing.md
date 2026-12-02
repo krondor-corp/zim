@@ -5,8 +5,8 @@ order: 6
 
 Vaults are private to you by default. To let someone else — or another
 one of your own devices — read and write a vault, add their identity as
-a **shareholder**. Sharing grants a per-device decryption key; there's
-no separate "publish" step and no read-only viewer mode.
+a **shareholder**. Sharing grants a per-device decryption key. To let
+anyone read a vault instead, [publish it](#publish-a-vault).
 
 ## Share with one of your own devices
 
@@ -48,3 +48,36 @@ A share grants full read/write access to the vault: shareholders can
 read every file, add and edit files, and their changes sync back to you.
 There is no read-only sharing today — share only with people you'd give
 write access to.
+
+## Publish a vault
+
+To let anyone read a vault, publish it through your hub. You get a link
+that serves the vault's files, and it stays current as the vault changes.
+
+In the browser or the desktop app, open the vault's details (the ⓘ
+button) and choose **Publish**. The link appears there, with a copy
+button and **Unpublish**. From the command line:
+
+```bash
+zim vault publish notes      # prints the link, e.g. https://hub.example.com/gw/<vault-id>/
+zim vault unpublish notes    # stop serving it
+```
+
+A folder with an `index.html` shows that page; any other folder shows a
+file listing. Publishing from a device needs it signed in to the hub
+(`zim hub login`).
+
+> **Published pages run in a sandbox.** Scripts work, and pages can load
+> images, stylesheets and scripts from the vault with ordinary tags, but
+> they can't use browser storage (`localStorage`, `sessionStorage`,
+> IndexedDB) or cookies, and they can't `fetch` other files from the
+> vault. This keeps a published site from touching your hub account.
+
+Publishing lets the hub read the vault, but not change it, and it doesn't
+show up as a share. Anyone with the link can read everything in the
+vault, so publish only what you'd put on the open web.
+
+Revoking any share on the vault also stops the publication: publish
+again to resume. New edits can take a few minutes to
+appear at the link.
+

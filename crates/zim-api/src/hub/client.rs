@@ -8,9 +8,14 @@ use zim_crypto::{PrivateKey, PublicKey};
 
 use crate::{ApiError, Client};
 
+use zim_core::fs::Share;
+use zim_core::vault::VaultId;
+use zim_did::{Did, DidResolver};
+
 use super::devices::{Device, DevicesRequest};
 use super::did_doc::{DidDoc, DidDocRequest};
 use super::jwt;
+use super::mirror::{gateway_url, PublicationRequest, PublishRequest, UnpublishRequest};
 
 pub struct HubClient {
     client: Client,
@@ -44,6 +49,43 @@ impl HubClient {
     /// `GET /api/v0/devices` — the account's device roster.
     pub async fn devices(&self) -> Result<Vec<Device>, ApiError> {
         Ok(self.client.call(DevicesRequest).await?.devices)
+    }
+
+    /// `GET /api/v0/vaults/{id}/mirror` — whether this account publishes
+    /// the vault through the hub's gateway.
+    pub async fn is_published(&self, vault_id: VaultId) -> Result<bool, ApiError> {
+        Ok(self
+            .client
+            .call(PublicationRequest { vault_id })
+            .await?
+            .published)
+    }
+
+    /// `PUT /api/v0/vaults/{id}/mirror` — publish the vault through the
+    /// hub's gateway with `share`, sealed to the hub's key.
+    pub async fn publish(&self, vault_id: VaultId, share: Share) -> Result<(), ApiError> {
+        self.client.call(PublishRequest { vault_id, share }).await
+    }
+
+    /// `DELETE /api/v0/vaults/{id}/mirror` — stop publishing the vault.
+    pub async fn unpublish(&self, vault_id: VaultId) -> Result<(), ApiError> {
+        self.client.call(UnpublishRequest { vault_id }).await
+    }
+
+    /// Where the hub's public gateway serves vault `vault_id`.
+    pub fn gateway_url(&self, vault_id: VaultId) -> Url {
+        gateway_url(self.client.base(), vault_id)
+    }
+
+    /// The hub's own identity key: its `/.well-known/did.json` DID,
+    /// resolved. The `via` for web devices, and the recipient of a
+    /// publish grant.
+    pub async fn hub_key(&self, resolver: &dyn DidResolver) -> Result<PublicKey, ApiError> {
+        let doc = self.did_doc("/.well-known/did.json").await?;
+        let did = Did::parse(&doc.id).map_err(|e| ApiError::Other(e.to_string()))?;
+        zim_did::resolve_pubkey(&did, resolver)
+            .await
+            .map_err(|e| ApiError::Other(e.to_string()))
     }
 
     /// Fetch a DID document by absolute path (public, no auth).

@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use zim_api::hub::{Device, Me, VaultItem};
+use zim_api::Url;
 use zim_core::fs::EntryKind;
 use zim_core::vault::{VaultId, VaultInfo, VersionSummary};
 use zim_wasm::{WasmFs, WasmVersion, BLOB_PENDING};
@@ -159,6 +160,29 @@ impl OpenVault for HubVault {
                 .map_err(|e| jserr(e.into()))
         })
         .await
+    }
+
+    #[allow(clippy::await_holding_refcell_ref)] // see module docs
+    async fn publication(&self) -> Result<Option<Url>, String> {
+        let fs = self.lock().await;
+        let published = fs.is_published().await.map_err(|e| jserr(e.into()))?;
+        Ok(published.then(|| fs.gateway_url()))
+    }
+
+    #[allow(clippy::await_holding_refcell_ref)] // see module docs
+    async fn publish(&self) -> Result<Url, String> {
+        let fs = self.lock().await;
+        fs.publish().await.map_err(|e| jserr(e.into()))?;
+        Ok(fs.gateway_url())
+    }
+
+    #[allow(clippy::await_holding_refcell_ref)] // see module docs
+    async fn unpublish(&self) -> Result<(), String> {
+        self.lock()
+            .await
+            .unpublish()
+            .await
+            .map_err(|e| jserr(e.into()))
     }
 }
 

@@ -244,7 +244,12 @@ hub_did() {
         echo -e "${RED}hub not reachable at $(hub_url) — ./bin/dev hub up${NC}"
         exit 1
     }
-    echo "$doc" | sed -E 's/.*"id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/'
+    # The document's own `id` is the first one; later ones are its keys
+    # (`…#key-0`), and a contact recorded with a fragment never resolves.
+    local did
+    did=$(echo "$doc" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 \
+        | sed -E 's/.*"([^"]+)"$/\1/')
+    echo "${did%%#*}"
 }
 
 hub_down() {

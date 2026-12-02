@@ -109,13 +109,19 @@ edit and publish your vaults without the terminal. It doesn't include a
 daemon of its own, so install the CLI and start the daemon as a service
 first (above).
 
-Download it from the [latest release](https://github.com/krondor-corp/zim/releases/latest):
+Download the latest:
 
-| Platform | File |
-|----------|------|
-| macOS (Apple Silicon) | `zim_<version>_aarch64.dmg` |
-| Linux (Debian/Ubuntu) | `zim_<version>_amd64.deb` (`sudo apt install ./zim_<version>_amd64.deb`) |
-| Linux (other) | `zim_<version>_amd64.AppImage` (`chmod +x` it, then run it) |
+- **[macOS (Apple Silicon)](https://github.com/krondor-corp/zim/releases/latest/download/zim-desktop_aarch64.dmg)**: open the `.dmg` and drag zim to Applications
+- **[Linux (.deb)](https://github.com/krondor-corp/zim/releases/latest/download/zim-desktop_amd64.deb)**: `sudo apt install ./zim-desktop_amd64.deb`
+- **[Linux (.AppImage)](https://github.com/krondor-corp/zim/releases/latest/download/zim-desktop_amd64.AppImage)**: `chmod +x` it, then run it
+
+Or from the terminal:
+
+```bash
+curl -fLO https://github.com/krondor-corp/zim/releases/latest/download/zim-desktop_aarch64.dmg
+```
+
+Older versions are on the [releases page](https://github.com/krondor-corp/zim/releases).
 
 The macOS app isn't signed yet: the first time, right-click it in
 Applications and choose **Open**, then confirm.

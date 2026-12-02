@@ -159,6 +159,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: zim v${{ steps.version.outputs.version }}
+          make_latest: true
           draft: false
           prerelease: false
           files: |
@@ -185,6 +186,8 @@ jobs:
             | macOS (Apple Silicon) | `zim_${{ steps.version.outputs.version }}_aarch64.dmg` |
             | Linux (Debian/Ubuntu) | `zim_${{ steps.version.outputs.version }}_amd64.deb` |
             | Linux (portable) | `zim_${{ steps.version.outputs.version }}_amd64.AppImage` |
+
+            Each is also attached under a fixed name (`zim-desktop_aarch64.dmg`, `zim-desktop_amd64.deb`, `zim-desktop_amd64.AppImage`), so `https://github.com/${{ github.repository }}/releases/latest/download/<name>` always fetches the newest.
 
             The macOS builds aren't signed or notarized: on first launch, right-click the app and choose Open (Gatekeeper).
 

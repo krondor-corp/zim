@@ -137,7 +137,8 @@ jobs:
             gh release upload "$TAG" out/Zim.ipa out/Zim.ipa.sha256 out/sidestore.json --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" out/Zim.ipa out/Zim.ipa.sha256 out/sidestore.json \
-              --repo "$GITHUB_REPOSITORY" --title "Zim for iOS v$VERSION" --notes-file .github/ios-release-notes.md
+              --repo "$GITHUB_REPOSITORY" --title "Zim for iOS v$VERSION" --notes-file .github/ios-release-notes.md \
+              --latest=false
           fi
 
       # The docs site serves the newest release's sidestore.json at the

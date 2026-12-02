@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/krondor-corp/zim/compare/zim-core-v0.3.0...zim-core-v0.3.1) - 2026-12-02
+
+### Added
+
+- *(hub)* publish a vault through the hub's public gateway ([#89](https://github.com/krondor-corp/zim/pull/89))
+- *(desktop)* Tauri app over the user's running zim daemon ([#87](https://github.com/krondor-corp/zim/pull/87))
+
+### Other
+
+- *(core)* the SDK's view types live next to their core types ([#85](https://github.com/krondor-corp/zim/pull/85))
+- one EntryKind, owned by Entry; each surface owns its listing row ([#83](https://github.com/krondor-corp/zim/pull/83))
+
 ## [0.3.0](https://github.com/krondor-corp/zim/compare/zim-core-v0.2.0...zim-core-v0.3.0) - 2026-10-28
 
 ### Added

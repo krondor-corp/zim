@@ -1,13 +1,12 @@
 //! Read-only vault commands for the history and details views: the
-//! version chain and who holds shares. Reading a past version is
+//! version chain and who holds the vault. Reading a past version is
 //! `vault_ls` / `vault_cat` with `at`.
 
 use tauri::State;
 use zim::daemon::api::v0::vault::log::LogRequest;
 use zim::daemon::api::v0::vault::shares::SharesRequest;
-use zim_core::fs::ShareInfo;
 use zim_crypto::PublicKey;
-use zim_desktop_ipc::{CommandError, LogPage, VaultRef, Version};
+use zim_desktop_ipc::{CommandError, Holders, LogPage, VaultRef, Version};
 use zim_did::Did;
 
 use crate::error::{from_api, CmdResult};
@@ -37,7 +36,7 @@ pub async fn vault_log(state: State<'_, AppState>, args: LogPage) -> CmdResult<V
 }
 
 #[tauri::command]
-pub async fn vault_shares(state: State<'_, AppState>, args: VaultRef) -> CmdResult<Vec<ShareInfo>> {
+pub async fn vault_shares(state: State<'_, AppState>, args: VaultRef) -> CmdResult<Holders> {
     let s = state.session().await?;
     let r = s
         .client
@@ -46,28 +45,25 @@ pub async fn vault_shares(state: State<'_, AppState>, args: VaultRef) -> CmdResu
         })
         .await
         .map_err(from_api)?;
-    r.shares
-        .into_iter()
-        .map(|sh| {
-            let identity = did(&sh.peer)?;
-            Ok(ShareInfo {
-                key: share_key(&sh.key, &identity)?,
-                identity,
-                via: sh.via.as_deref().map(did).transpose()?,
-            })
+    let members: CmdResult<_> = r.shares.iter().map(|sh| key(&sh.key)).collect();
+    // Sync peers come as `did:key` URLs.
+    let sync: CmdResult<_> = r
+        .sync
+        .iter()
+        .map(|peer| {
+            did(peer)?
+                .pubkey()
+                .ok_or_else(|| garbled(format!("sync peer {peer:?} is not a did:key")))
         })
-        .collect()
+        .collect();
+    Ok(Holders {
+        members: members?,
+        sync: sync?,
+    })
 }
 
-/// The key a share is sealed to. A daemon from before the `key` field
-/// sends none; a `did:key` holder's key is its identity, so use that.
-fn share_key(hex: &str, identity: &Did) -> CmdResult<PublicKey> {
-    if hex.is_empty() {
-        return identity
-            .pubkey()
-            .ok_or_else(|| garbled(format!("no key for share held by {identity}")));
-    }
-    PublicKey::from_hex(hex).map_err(|e| garbled(format!("share key {hex:?}: {e}")))
+fn key(hex: &str) -> CmdResult<PublicKey> {
+    PublicKey::from_hex(hex).map_err(|e| garbled(format!("member key {hex:?}: {e}")))
 }
 
 pub(crate) fn did(s: &str) -> CmdResult<Did> {

@@ -42,7 +42,7 @@ pub struct VersionSummary {
     pub height: u64,
     pub manifest: Link,
     /// The key that signed the version; `None` when its manifest couldn't
-    /// be fetched.
+    /// be fetched or opened (the author is inside the encrypted roster).
     pub author: Option<PublicKey>,
     pub access: Access,
 }

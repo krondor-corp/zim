@@ -41,20 +41,20 @@ pub struct WasmVersion {
 impl WasmVersion {
     /// One page of the version chain, newest first, starting at height
     /// `from` (default: the hub's current head) and walking back at most
-    /// `limit` versions. Each version's manifest is fetched for its
-    /// plaintext header (no decryption) to learn its author and whether
-    /// this browser can read it.
+    /// `limit` versions. Each version's manifest is fetched and opened
+    /// with this browser's key to learn whether it can read it and, if
+    /// so, who wrote it.
     pub async fn history(
         id: VaultId,
         hub_base: &str,
         from: Option<u64>,
         limit: u32,
     ) -> Result<Vec<VersionSummary>, JsError> {
-        let me = session_key()?.public();
+        let me = session_key()?;
         let base = parse_base(hub_base)?;
         let from = match from {
             Some(h) => h,
-            None => HubVaultLog::new(base.clone())
+            None => HubVaultLog::new(base.clone(), me.public())
                 .height(id)
                 .await
                 .map_err(|e| JsError::new(&format!("history: {e}")))?,
@@ -82,9 +82,11 @@ impl WasmVersion {
             .into_iter()
             .zip(manifests)
             .map(|(e, m)| {
-                let (author, access) = match m {
-                    Ok(m) if m.get_share(&me).is_some() => (Some(*m.author()), Access::Readable),
-                    Ok(m) => (Some(*m.author()), Access::Sealed),
+                // The author is inside the encrypted roster: a version
+                // this browser can't open doesn't say who wrote it.
+                let (author, access) = match m.map(|m| m.open(&me)) {
+                    Ok(Ok(open)) => (Some(open.author), Access::Readable),
+                    Ok(Err(_)) => (None, Access::Sealed),
                     Err(_) => (None, Access::Unavailable),
                 };
                 VersionSummary {
@@ -105,7 +107,7 @@ impl WasmVersion {
             id,
             height,
             HubBlobStore::new(base.clone()),
-            HubVaultLog::new(base),
+            HubVaultLog::new(base, pk.public()),
             &pk,
         )
         .await

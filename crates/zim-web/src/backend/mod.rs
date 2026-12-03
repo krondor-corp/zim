@@ -24,7 +24,7 @@ pub trait Backend {
     async fn vaults(&self) -> Result<Vec<VaultItem>, String>;
     /// Create a vault named `name`.
     async fn create_vault(&self, name: String) -> Result<VaultId, String>;
-    /// The devices that label version authors and shareholders.
+    /// The devices that label version authors and members.
     async fn devices(&self) -> Result<Vec<Device>, String>;
     /// The identity to show for this app's own share, when it has one.
     async fn own_did(&self) -> Option<String>;
@@ -47,7 +47,7 @@ pub trait Backend {
 pub trait OpenVault {
     /// Whether a call holds the vault right now (no waiting).
     fn busy(&self) -> bool;
-    /// The manifest header and shareholders.
+    /// The vault's header, members and sync peers.
     async fn info(&self) -> Result<VaultInfo, String>;
     async fn ls(&self, path: &str) -> Result<Vec<(String, EntryKind)>, String>;
     async fn cat(&self, path: &str) -> Result<Vec<u8>, ReadError>;
@@ -172,7 +172,7 @@ impl VaultBackend {
         Ok(())
     }
 
-    /// The open vault's manifest header and shareholders. `None` while
+    /// The open vault's header, members and sync peers. `None` while
     /// closed, or when they couldn't be read.
     pub async fn info(&self) -> Option<VaultInfo> {
         self.vault().ok()?.info().await.ok()

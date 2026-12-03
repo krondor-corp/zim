@@ -5,7 +5,8 @@
 
 use url::Url;
 use zim_api::hub::resolver::HttpDidResolver;
-use zim_crypto::PublicKey;
+use zim_core::fs::Member;
+use zim_crypto::{KemPublicKey, PublicKey};
 use zim_did::{Did, DidResolver};
 
 /// The hub's `did:web:<host>[%3A<port>]` for `base`.
@@ -23,25 +24,46 @@ fn resolver_for(base: &Url) -> HttpDidResolver {
     HttpDidResolver::new().with_allow_http(base.scheme() == "http")
 }
 
-/// Resolve a user's did:web document to the full set of pubkeys enrolled to
-/// them (web key + daemons) — used to seal a new vault to every device.
-pub(crate) async fn resolve_user_keys(base: &Url, user_id: &str) -> Result<Vec<PublicKey>, String> {
+/// Resolve a user's did:web document to every device enrolled to them
+/// (web key + daemons), each with the key agreement key it signed: the
+/// members a new vault is sealed to. A document that lists a device
+/// without one does not resolve: a vault that silently leaves a device
+/// out looks shared and isn't.
+pub(crate) async fn resolve_user_members(base: &Url, user_id: &str) -> Result<Vec<Member>, String> {
     let did = Did::parse(&format!("{}:u:{user_id}", base_did(base)?)).map_err(|e| e.to_string())?;
     let doc = resolver_for(base)
         .resolve(&did)
         .await
         .map_err(|e| e.to_string())?;
-    let keys: Vec<PublicKey> = doc.keys().iter().map(|k| k.sign_id()).collect();
-    Ok(keys)
+    Ok(doc
+        .keys()
+        .iter()
+        .map(|key| Member {
+            sign_id: key.sign_id(),
+            kem_pk: key.kem_pk().clone(),
+        })
+        .collect())
 }
 
-/// Resolve the hub's own iroh pubkey from its did:web document. This is the
-/// `via` host a browser-owned vault stamps on its owner share so a peer
-/// advancing the vault dials the hub (which mirrors the head) rather than
-/// trying — and failing — to dial the browser directly.
-pub(crate) async fn resolve_hub_key(base: &Url) -> Result<PublicKey, String> {
+/// The hub's own keys, from its did:web document.
+pub(crate) struct Hub {
+    /// Its iroh node id: what a vault lists in `sync` so daemons push
+    /// there for the browser to read.
+    pub node: PublicKey,
+    /// Its key agreement key, which its document binds to `node`: what
+    /// a publish grant is sealed to.
+    pub kem_pk: KemPublicKey,
+}
+
+pub(crate) async fn resolve_hub(base: &Url) -> Result<Hub, String> {
     let did = Did::parse(&base_did(base)?).map_err(|e| e.to_string())?;
-    zim_did::resolve_pubkey(&did, &resolver_for(base))
+    let doc = resolver_for(base)
+        .resolve(&did)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let key = doc.first_key();
+    Ok(Hub {
+        node: key.sign_id(),
+        kem_pk: key.kem_pk().clone(),
+    })
 }

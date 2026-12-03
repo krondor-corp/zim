@@ -3,6 +3,8 @@
 //! iroh's. This crate is where zim couples to iroh; `zim-core` is
 //! iroh-free (and wasm-clean) by construction.
 
+use std::sync::Arc;
+
 // Key conversions
 use zim_crypto::{PrivateKey, PublicKey};
 
@@ -23,12 +25,34 @@ pub fn from_iroh_secret_key(key: &iroh::SecretKey) -> PrivateKey {
 }
 
 // Re-export iroh networking types
-pub use iroh::discovery::pkarr::dht::DhtDiscovery;
+pub use iroh::address_lookup::MemoryLookup;
 pub use iroh::endpoint::{Connection, SendStream};
 pub use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 pub use iroh::{
-    Endpoint, NodeAddr, NodeId, PublicKey as IrohPublicKey, SecretKey as IrohSecretKey,
+    Endpoint, EndpointAddr, EndpointId, PublicKey as IrohPublicKey, SecretKey as IrohSecretKey,
+    TransportAddr,
 };
+pub use iroh_mainline_address_lookup::DhtAddressLookup;
+
+/// The rustls crypto provider zim's iroh endpoints run on: aws-lc-rs,
+/// with X25519MLKEM768 preferred (rustls `prefer-post-quantum`). The
+/// ring provider has no post-quantum key exchange, so the provider is
+/// pinned here explicitly rather than left to iroh's feature-selected
+/// default.
+pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
+/// An endpoint builder with zim's baseline: the node's identity key as
+/// the iroh secret key, the post-quantum-preferring
+/// [`crypto_provider`], and iroh's default relays. No address lookup is
+/// configured — callers add what they need.
+pub fn endpoint_builder(secret: &PrivateKey) -> iroh::endpoint::Builder {
+    Endpoint::builder(iroh::endpoint::presets::Empty)
+        .crypto_provider(crypto_provider())
+        .relay_mode(iroh::endpoint::default_relay_mode())
+        .secret_key(to_iroh_secret_key(secret))
+}
 
 // Re-export iroh-blobs types
 pub use iroh_blobs::api::blobs::{BlobReader, BlobStatus as ApiBlobStatus, Blobs};

@@ -10,6 +10,19 @@ The peer protocol runs bincode request/reply messages over iroh QUIC using ALPN
 `/zim-peer/0`. Its vault messages cover head lookup, exponential probes,
 ancestor lookup, head advancement, and connectivity pings.
 
+Connections are TLS 1.3 over QUIC, mutually authenticated by each endpoint's
+Ed25519 key (the peer identity key doubles as the iroh secret key). The
+endpoint is built in `zim_peer::iroh::endpoint_builder`, which pins the rustls
+provider to aws-lc-rs with `prefer-post-quantum`: the hybrid `X25519MLKEM768`
+group is offered first, so two zim peers negotiate a post-quantum key exchange
+and fall back to classical X25519 only with a peer that lacks it. The ring
+provider has no post-quantum groups and must not become the endpoint's
+provider; `crates/zim-peer/tests/post_quantum_handshake.rs` asserts the
+negotiated group.
+
+Addresses come from an in-memory lookup fed by `Peer::introduce`, plus the
+Mainline DHT (pkarr) lookup when discovery is enabled.
+
 `HeadAdvanced` names the vault, announced head, and intended recipient. The
 recipient differs from the dial target for a hosted share: the hub receives the
 message on behalf of a browser key.

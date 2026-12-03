@@ -22,18 +22,12 @@ pub use store::ObjectStore;
 /// iroh-blobs store `Command`s onto it, then hand the command channel
 /// back as a `Store` for [`crate::blobs::BlobsProvider`] to wrap.
 pub(crate) fn spawn_store(store: ObjectStore) -> crate::iroh::Store {
-    use iroh_blobs::api::proto::Command;
-
-    type ApiClient = irpc::Client<iroh_blobs::api::proto::Request>;
+    use iroh_blobs::api::proto::{Command, Request};
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Command>(256);
     let actor = actor::ObjectStoreActor::new(store, rx, DEFAULT_MAX_IMPORT_SIZE);
     tokio::spawn(actor.run());
-    let client: ApiClient = tx.into();
-    // SAFETY: `crate::iroh::Store` is a newtype over the same
-    // irpc client type; iroh-blobs doesn't expose a public
-    // constructor for it. Same transmute the impl used pre-move.
-    unsafe { std::mem::transmute::<ApiClient, crate::iroh::Store>(client) }
+    crate::iroh::Store::from_client(irpc::Client::<Request>::from(tx))
 }
 
 #[cfg(test)]

@@ -38,9 +38,13 @@ serde = { workspace = true }
 object_store = { version = "0.11", features = ["aws"] }
 iroh = { workspace = true }
 iroh-blobs = { workspace = true }
+iroh-mainline-address-lookup = { workspace = true }
+# The TLS provider behind iroh: aws-lc-rs, with the hybrid post-quantum
+# key exchange (X25519MLKEM768) offered first. ring has no PQ support.
+rustls = { workspace = true }
 flume = "0.11"
-irpc = { version = "0.9.0", features = ["rpc", "stream", "derive"], default-features = false }
-bao-tree = { version = "0.15.1", features = ["experimental-mixed", "serde"], default-features = false }
+irpc = { version = "1.0", features = ["stream", "derive"], default-features = false }
+bao-tree = { version = "0.17", features = ["experimental-mixed", "serde"], default-features = false }
 range-collections = { version = "0.4.6", features = ["serde"] }
 thiserror = { workspace = true }
 tokio = { workspace = true }
@@ -52,3 +56,6 @@ async-trait = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full", "test-util"] }
 tracing-subscriber = { workspace = true }
+# Only for downcasting a connection's TLS handshake data in the
+# post-quantum handshake test (iroh does not re-export the type).
+noq = { version = "1.6", default-features = false, features = ["rustls"] }

@@ -37,6 +37,17 @@ the normal read-time integrity boundary.
 Manifests are signed rather than encrypted. This allows peers and hubs to
 verify authorship and traverse history without receiving vault secrets.
 
+## Transport Encryption
+
+Peer-to-peer connections use TLS 1.3 over QUIC, with both sides authenticated
+by their device identity keys. The key exchange is hybrid post-quantum
+(X25519 combined with ML-KEM-768), so recorded traffic between two current
+peers is protected against a later quantum attack on the key exchange. A peer
+that does not offer the hybrid group still connects using classical X25519.
+
+This protects the transport only. Peer authentication (Ed25519) and vault
+secret sealing (X25519) remain classical.
+
 ## Content Addressing
 
 Encrypted blobs are addressed by BLAKE3 hashes. A peer can verify that received
@@ -50,6 +61,8 @@ make plaintext identities globally stable.
 ## Limitations
 
 - Zim has not received an independent cryptographic or protocol audit.
+- Post-quantum protection covers the transport key exchange only; identity
+  signatures and sealed vault grants are not post-quantum.
 - Compromise of an authorized device exposes content available to that device.
 - Revocation cannot retract historical access.
 - Weak browser passphrases remain vulnerable to offline guessing after escrow

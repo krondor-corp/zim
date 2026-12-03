@@ -30,8 +30,8 @@ pub struct AddrResponse {
 pub async fn addr_handler(State(state): State<ServiceState>) -> impl IntoResponse {
     let addr = state.peer().node_addr();
     Json(AddrResponse {
-        node_id: addr.node_id.to_string(),
-        direct_addresses: addr.direct_addresses().map(|a| a.to_string()).collect(),
+        node_id: addr.id.to_string(),
+        direct_addresses: addr.ip_addrs().map(|a| a.to_string()).collect(),
     })
 }
 
@@ -52,7 +52,7 @@ pub async fn introduce_handler(
     State(state): State<ServiceState>,
     Json(req): Json<IntroduceRequest>,
 ) -> Result<impl IntoResponse, IntroduceError> {
-    let node_id: zim_peer::iroh::NodeId = req
+    let node_id: zim_peer::iroh::EndpointId = req
         .node_id
         .parse()
         .map_err(|_| IntroduceError::BadNodeId(req.node_id.clone()))?;
@@ -63,7 +63,10 @@ pub async fn introduce_handler(
         .collect::<Result<_, _>>()
         .map_err(|e| IntroduceError::BadAddr(format!("{e}")))?;
 
-    let addr = zim_peer::iroh::NodeAddr::from_parts(node_id, None, addrs);
+    let addr = zim_peer::iroh::EndpointAddr::from_parts(
+        node_id,
+        addrs.into_iter().map(zim_peer::iroh::TransportAddr::Ip),
+    );
     state
         .peer()
         .introduce(addr)

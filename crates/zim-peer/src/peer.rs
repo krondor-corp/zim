@@ -223,7 +223,7 @@ where
                     error: None,
                 }),
                 Err(e) => {
-                    // Expected for a relay/hub: it mirrors ciphertext but holds
+                    // Expected for a hub: it mirrors ciphertext but holds
                     // no share, so it can't open vaults it stores. The failure
                     // is returned in `error` for callers that surface it; at
                     // default level it's just noise (one line per vault, per

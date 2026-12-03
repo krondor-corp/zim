@@ -12,14 +12,12 @@ use zim_core::vault::{VaultId, VaultLog, VaultLogError};
 #[derive(Debug, Clone, Default)]
 pub struct MemoryVaultLog {
     inner: Arc<Mutex<HashMap<VaultId, Vec<Entry>>>>,
+    labels: Arc<Mutex<HashMap<VaultId, String>>>,
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 struct Entry {
-    name: String,
     current: Link,
-    previous: Option<Link>,
     height: u64,
 }
 
@@ -61,7 +59,7 @@ impl VaultLog for MemoryVaultLog {
         id: VaultId,
         name: String,
         current: Link,
-        previous: Option<Link>,
+        _previous: Option<Link>,
         height: u64,
     ) -> Result<(), VaultLogError<Self::Error>> {
         let mut inner = self.inner.lock();
@@ -74,12 +72,8 @@ impl VaultLog for MemoryVaultLog {
             return Err(VaultLogError::Conflict);
         }
 
-        entries.push(Entry {
-            name,
-            current,
-            previous,
-            height,
-        });
+        entries.push(Entry { current, height });
+        self.labels.lock().entry(id).or_insert(name);
         Ok(())
     }
 
@@ -104,6 +98,26 @@ impl VaultLog for MemoryVaultLog {
     async fn list_vaults(&self) -> Result<Vec<VaultId>, VaultLogError<Self::Error>> {
         let inner = self.inner.lock();
         Ok(inner.keys().copied().collect())
+    }
+
+    async fn prune(&self, id: VaultId, links: &[Link]) -> Result<(), VaultLogError<Self::Error>> {
+        if let Some(entries) = self.inner.lock().get_mut(&id) {
+            entries.retain(|e| !links.contains(&e.current));
+        }
+        Ok(())
+    }
+
+    async fn label(&self, id: VaultId) -> Result<Option<String>, VaultLogError<Self::Error>> {
+        Ok(self.labels.lock().get(&id).cloned())
+    }
+
+    async fn set_label(
+        &self,
+        id: VaultId,
+        label: String,
+    ) -> Result<(), VaultLogError<Self::Error>> {
+        self.labels.lock().insert(id, label);
+        Ok(())
     }
 }
 

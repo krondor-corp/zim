@@ -1,22 +1,21 @@
 //! Relay-pull smoke test.
 //!
-//! Locks in the hub-revival's load-bearing flow: a peer that's
-//! registered as a vault *relay* (no `Share`, no vault secret) can
+//! Locks in the hub's load-bearing flow: a peer that is listed in a
+//! vault's roster as a *sync* peer (no share, no vault secret) can
 //! still mirror the manifest chain + ciphertext blobs via the
-//! `Effect::PullFromPeer` path. Post-refactor the relay branch lives
-//! in `zim_peer::relay_pull` — it walks the chain by raw blob fetches
+//! `Effect::PullFromPeer` path. The relay branch lives in
+//! `zim_peer::relay_pull` — it walks the chain by raw blob fetches
 //! and appends to the log, without ever constructing a `Vault`.
 //!
 //! Assertions go against the hub's raw `log` + `blobs`, not against a
-//! `Vault` (the hub doesn't have a Share, so it can't construct one).
+//! `Vault` (the hub has no share, so it can't construct one).
 
 use bytes::Bytes;
 
 use zim_core::blobs::BlobStore;
-use zim_core::fs::AbsPath;
+use zim_core::fs::{AbsPath, Manifest, ManifestError, Member};
 use zim_core::vault::VaultLog;
 use zim_crypto::PrivateKey;
-use zim_did::Did;
 use zim_peer::BlobsProvider;
 use zim_peer::{MemoryVaultLog, Vault};
 
@@ -32,7 +31,7 @@ async fn make_peer(blobs: BlobsProvider) -> anyhow::Result<Peer<MemoryVaultLog>>
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn hub_mirrors_chain_without_a_share() {
+async fn the_hub_mirrors_alices_chain_without_being_able_to_read_it() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter("zim_peer=debug,zim_core=info")
         .with_test_writer()
@@ -48,8 +47,8 @@ async fn hub_mirrors_chain_without_a_share() {
     let alice_pk = alice.id();
     let hub_pk = hub.id();
 
-    // ── Alice creates the vault. Hub is registered as a Relay only —
-    // never gets a Share, never holds a secret. ──
+    // ── Alice creates the vault. The hub is a sync peer only — it
+    // never gets a share, never holds a secret. ──
     let mut alice_vault = Vault::init(
         "mirror-me".to_string(),
         alice.secret(),
@@ -59,13 +58,16 @@ async fn hub_mirrors_chain_without_a_share() {
     .await
     .expect("init");
     let vault_id = alice_vault.id();
-    // A browser client is granted the vault *via* the hub: the secret is
-    // sealed to the browser key, the hub is only the `via` host — so it
-    // mirrors the chain without ever holding a Share or the vault secret.
-    let browser = PrivateKey::generate().public();
+    // Alice's browser key is a member; the hub is where it will find
+    // the vault. Neither fact is visible to the hub.
+    let browser = PrivateKey::generate();
     alice_vault
-        .add_share_via(browser, Some(Did::from_key(&hub_pk)))
-        .expect("share via hub");
+        .add_member(Member {
+            sign_id: browser.public(),
+            kem_pk: browser.kem().public(),
+        })
+        .expect("share with the browser");
+    assert!(alice_vault.add_sync(hub_pk));
 
     // Some real content so the chain isn't trivial.
     alice_vault
@@ -91,7 +93,7 @@ async fn hub_mirrors_chain_without_a_share() {
     );
 
     // ── Trigger the pull. The relay branch in `pull_from_peer`
-    // detects `ShareError::NotFound` and delegates to
+    // finds that no share opens for the hub and delegates to
     // `zim_peer::relay_pull::apply_chain_log_only`. ──
     hub.coord()
         .execute(Effect::PullFromPeer {
@@ -131,9 +133,22 @@ async fn hub_mirrors_chain_without_a_share() {
         "hub blob store should contain the manifest blob"
     );
 
+    // The hub holds the manifest and learns nothing from it: no share
+    // opens, so the roster (which names the browser and the hub itself)
+    // stays sealed.
+    let mirrored: Manifest = hub.coord().blobs().get_cbor(&hub_head.link).await.unwrap();
+    assert_eq!(mirrored.shares().len(), 2, "the share count is all it sees");
+    assert!(matches!(
+        mirrored.open(hub.secret()),
+        Err(ManifestError::NotAMember)
+    ));
+    // The browser, given the same bytes, reads the roster.
+    let roster = mirrored.open(&browser).expect("browser opens").roster;
+    assert!(roster.is_sync(&hub_pk) && roster.is_member(&alice_pk));
+
     // Alice still reads her own content fine through the same shared
     // blob store. Confirms we didn't corrupt anything by routing the
-    // pull through a Share-less path.
+    // pull through a share-less path.
     let content = alice_vault
         .fs()
         .cat(&AbsPath::new("/docs/readme.md").unwrap())

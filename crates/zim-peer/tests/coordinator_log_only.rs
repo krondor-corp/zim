@@ -214,7 +214,6 @@ async fn announce_head_effect_dispatches_via_peer_sender() {
             peer_id,
             vault_id,
             head: Box::new(Head::new(link(42), 42)),
-            recipient: peer_id,
         })
         .await
         .unwrap();
@@ -241,7 +240,6 @@ async fn head_advanced_rejected_by_policy_is_dropped() {
             HeadAdvanced {
                 vault_id,
                 head: Head::new(link(7), 0),
-                recipient: stranger,
             },
         )
         .await;
@@ -266,7 +264,6 @@ async fn head_advanced_accepted_by_policy_attempts_bootstrap() {
             HeadAdvanced {
                 vault_id: fresh_id,
                 head: Head::new(link(7), 0),
-                recipient: friend,
             },
         )
         .await;

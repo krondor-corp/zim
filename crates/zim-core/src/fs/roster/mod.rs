@@ -109,6 +109,10 @@ impl Roster {
         self.sync.remove(node_id)
     }
 
+    pub fn is_sync(&self, node_id: &PublicKey) -> bool {
+        self.sync.contains(node_id)
+    }
+
     /// Everyone to push a new head to and pull from: every sync peer
     /// and every member, minus `me`, each once. A member with no
     /// endpoint (a web key) is included — the roster does not record

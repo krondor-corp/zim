@@ -1,4 +1,5 @@
-//! `zim vault <target> shares list` — show every shareholder.
+//! `zim vault shares list <target>` — show every member, and the peers
+//! the vault syncs through.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -25,6 +26,8 @@ pub struct ListOutput {
     /// row that's "you" in the table render.
     pub you: String,
     pub shares: Vec<ShareInfo>,
+    /// Peers that hold the vault without being members (hubs, mirrors).
+    pub sync: Vec<String>,
     /// DID → nick from the local peer book, used to make the table
     /// readable. Empty if the book has no matching entry.
     pub nicks: HashMap<String, String>,
@@ -59,6 +62,7 @@ impl Op for List {
         Ok(ListOutput {
             you: r.you,
             shares: r.shares,
+            sync: r.sync,
             nicks,
         })
     }
@@ -80,11 +84,15 @@ impl fmt::Display for ListOutput {
                 (None, true) => write!(f, "{} {}", s.peer, ui::dim("(you)"))?,
                 (None, false) => write!(f, "{}", s.peer)?,
             }
-            // Hosted shares are reached through a host, not dialed.
-            if let Some(via) = &s.via {
-                write!(f, " {}", ui::dim(format!("via {via}")))?;
-            }
             writeln!(f)?;
+        }
+        // Sync peers hold ciphertext for the members; they cannot read.
+        for peer in &self.sync {
+            match self.nicks.get(peer) {
+                Some(n) => write!(f, "{} {}", n, ui::dim(peer))?,
+                None => write!(f, "{peer}")?,
+            }
+            writeln!(f, " {}", ui::dim("(sync only)"))?;
         }
         Ok(())
     }

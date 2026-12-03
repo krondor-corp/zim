@@ -23,40 +23,45 @@ pub struct SharesResponse {
     /// round-trip. Format: `did:key:z…` (daemons are always
     /// `did:key`).
     pub you: String,
+    /// The vault's members: everyone who can read and write.
     pub shares: Vec<ShareInfo>,
+    /// Peers that hold the vault without being members (hubs,
+    /// mirrors), as `did:key` URLs.
+    #[serde(default)]
+    pub sync: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShareInfo {
-    /// DID URL of the share recipient (who decrypts).
+    /// DID URL of the member (who decrypts).
     pub peer: String,
-    /// Hex Ed25519 key the secret is sealed to. Empty from daemons that
-    /// predate it.
-    #[serde(default)]
+    /// Hex Ed25519 key of the member.
     pub key: String,
-    /// The relay host this share is reached *through* (e.g. the hub for a
-    /// browser key), or absent for a directly-dialed peer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub via: Option<String>,
 }
 
+/// Read from the decrypted roster — only a member can list a vault's
+/// members; the manifest itself names no one.
 pub async fn handler(
     State(state): State<ServiceState>,
     VaultHandle { vault, .. }: VaultHandle,
     Json(_req): Json<SharesRequest>,
 ) -> Result<impl IntoResponse, SharesError> {
-    let shares = vault
-        .manifest()
-        .shares()
-        .iter()
-        .map(|(key, share)| ShareInfo {
-            peer: share.identity().to_string(),
+    let did = |key: &zim_crypto::PublicKey| zim_did::Did::from_key(key).to_string();
+    let roster = vault.roster();
+    let shares = roster
+        .member_ids()
+        .map(|key| ShareInfo {
+            peer: did(key),
             key: key.to_hex(),
-            via: share.via().map(|v| v.to_string()),
         })
         .collect();
-    let you = zim_did::Did::from_key(&state.peer().secret().public()).to_string();
-    Ok((http::StatusCode::OK, Json(SharesResponse { you, shares })).into_response())
+    let sync = roster.sync().map(did).collect();
+    let you = did(&state.peer().secret().public());
+    Ok((
+        http::StatusCode::OK,
+        Json(SharesResponse { you, shares, sync }),
+    )
+        .into_response())
 }
 
 #[derive(Debug, thiserror::Error)]

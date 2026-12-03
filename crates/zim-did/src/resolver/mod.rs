@@ -59,8 +59,8 @@ pub trait DidResolver: 'static {
 }
 
 /// Return the first decodable ed25519 pubkey in the document.
-/// DIDs describe where to find a key — routing decisions belong to
-/// the caller (e.g. whether this key is a relay `via` or `recipient`).
+/// DIDs describe where to find a key — what the key is used for
+/// belongs to the caller.
 pub fn pick_pubkey(doc: &DidDocument) -> Result<PublicKey, ResolveError> {
     for vm in &doc.verification_method {
         if let Ok(pk) = vm.pubkey() {
@@ -91,44 +91,39 @@ pub async fn resolve_pubkey<R: DidResolver + ?Sized>(
     }
 }
 
-// ─── Reach: seal target + dial target ─────────────────────────────
+// ─── Reach: who to seal to, and where they sync ───────────────────
 
-/// The reachability of one client behind a [`Did`]: who to seal a
-/// secret **to** (`client`), and how to **reach/dial** them (`via`).
+/// One client behind a [`Did`]: the device's identity (`client`), and
+/// the hub, if any, that hosts the identity and therefore holds vaults
+/// on its behalf (`host`).
 ///
 /// This is identity expansion only. It carries no key agreement key:
 /// sharing resolves roster members with [`resolve_members`] instead.
 ///
-/// This is the unit the hosted-DID protocol shares against — one `Reach`
-/// becomes one manifest share. `via` is what folds the old separate
-/// `Relay` type away:
-///
-/// - `did:key:…` → `via = None`: the client is dialed directly (its iroh
-///   `NodeId` is the key).
-/// - `did:web:<host>:…` → `via = Some((did:web:<host>, host_key))`: the
-///   secret is still sealed to `client` (zero-knowledge — the host never
-///   gets it), but sync dials the **host**, never the client.
+/// - `did:key:…` → `host = None`: the client is a peer in its own
+///   right (its iroh `NodeId` is the key).
+/// - `did:web:<host>:…` → `host = Some(host_key)`: the hub the
+///   account's devices are reached through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reach {
     /// The client's Ed25519 identity — who the share is *for*.
     pub client: PublicKey,
-    /// Dial/ping target. `None` for a directly-dialable `did:key`;
-    /// `Some((host_did, host_key))` for a hosted `did:web`.
-    pub via: Option<(Did, PublicKey)>,
+    /// The peer key of the hub hosting this identity. `None` for a
+    /// `did:key`.
+    pub host: Option<PublicKey>,
 }
 
-/// Resolve a [`Did`] to the full set of clients it names, each with
-/// its dial target — the foundational hosted-DID operation.
+/// Resolve a [`Did`] to the full set of clients it names — the
+/// foundational hosted-DID operation.
 ///
-/// - `did:key` → one directly-dialable client (`via: None`).
+/// - `did:key` → one client, no host.
 /// - `did:web` → one client **per verification method** in the resolved
-///   document (the whole device set for an account DID), all reached via
-///   the host: the host-only `did:web:<host>` is resolved once to its
-///   peer key, shared as every client's `via`.
+///   document (the whole device set for an account DID), all hosted by
+///   the same hub: the host-only `did:web:<host>` is resolved once to
+///   its peer key.
 ///
-/// Each returned `Reach` maps to one manifest share, so sharing to a
-/// single account DID seals the secret to every device individually
-/// while routing all of them through the one host.
+/// Each returned `Reach` maps to one roster member, so sharing to a
+/// single account DID seals the secret to every device individually.
 pub async fn resolve_reaches<R: DidResolver + ?Sized>(
     did: &Did,
     resolver: &R,
@@ -138,7 +133,7 @@ pub async fn resolve_reaches<R: DidResolver + ?Sized>(
             client: did.pubkey().ok_or_else(|| {
                 ResolveError::InvalidDocument(format!("undecodable did:key {did}"))
             })?,
-            via: None,
+            host: None,
         }]),
         DidMethod::Web => {
             let doc = resolver.resolve(did).await?;
@@ -152,18 +147,16 @@ pub async fn resolve_reaches<R: DidResolver + ?Sized>(
                     "no decodable verification method in {did}"
                 )));
             }
-            // Dial target: the host-only `did:web:<host>` (strip path +
-            // fragment), resolved to its peer key. One lookup, shared by
-            // every client.
-            let host = host_did(did)?;
-            let host_doc = resolver.resolve(&host).await?;
-            let host_key = pick_pubkey(&host_doc)?;
-            let via = Some((host, host_key));
+            // The host-only `did:web:<host>` (strip path + fragment),
+            // resolved to its peer key. One lookup, shared by every
+            // client.
+            let host_doc = resolver.resolve(&host_did(did)?).await?;
+            let host = Some(pick_pubkey(&host_doc)?);
             Ok(clients
                 .into_iter()
                 .map(|client| Reach {
                     client,
-                    via: via.clone(),
+                    host,
                 })
                 .collect())
         }
@@ -288,11 +281,11 @@ mod tests {
             .unwrap();
         assert_eq!(reaches.len(), 1);
         assert_eq!(reaches[0].client, sk.public());
-        assert!(reaches[0].via.is_none(), "did:key dials directly");
+        assert!(reaches[0].host.is_none(), "a did:key has no host");
     }
 
     #[tokio::test]
-    async fn resolve_reaches_web_seals_each_device_dials_host() {
+    async fn resolve_reaches_web_seals_each_device_and_names_the_host() {
         use crate::did_key::did_key_encode;
         use crate::document::VerificationMethod;
 
@@ -334,11 +327,9 @@ mod tests {
         assert_eq!(reaches.len(), 2);
         let clients: Vec<_> = reaches.iter().map(|r| r.client).collect();
         assert!(clients.contains(&dev1) && clients.contains(&dev2));
-        // …and every one dials the same host (never the client).
+        // …and every one is hosted by the same hub.
         for reach in &reaches {
-            let (host_did, hk) = reach.via.as_ref().expect("hosted device → via Some");
-            assert_eq!(host_did.as_str(), "did:web:hub.example.com");
-            assert_eq!(*hk, host_key);
+            assert_eq!(reach.host, Some(host_key));
         }
     }
 }

@@ -4,8 +4,8 @@
 //! book. A push about a vault we already mirror is always accepted (the
 //! sender passed the chain-validity check at our last sync); a push
 //! about a **new** vault is accepted only when the sender is someone we
-//! know. The recipient is trivially ourselves, so it isn't checked —
-//! that distinction matters for the hub, not a single-identity daemon.
+//! know. Acceptance only lets the pull happen; what it brings back is
+//! validated by the sync layer before any of it is kept.
 
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ impl ContactsAcceptPolicy {
     /// Fast path is the store's own [`PeerStore::knows`] (a direct
     /// pubkey match, covering `did:key` entries). A `did:web` entry
     /// carries no inline pubkey, so we resolve it and match `sender`
-    /// against a resolved client or its `via` host — that's what lets a
+    /// against a resolved client or its host — that's what lets a
     /// daemon recognise its hub (`zim hub login` records the hub as a
     /// `did:web`, and the hub dials from the key it resolves to).
     /// Resolution only fires for hosted entries, on a new-vault push, so
@@ -56,7 +56,7 @@ impl ContactsAcceptPolicy {
             match zim_did::resolve_reaches(&entry.identity, &*self.resolver).await {
                 Ok(reaches) => {
                     for r in &reaches {
-                        if &r.client == sender || r.via.as_ref().map(|(_, h)| h) == Some(sender) {
+                        if &r.client == sender || r.host.as_ref() == Some(sender) {
                             return true;
                         }
                     }
@@ -118,7 +118,6 @@ mod tests {
     fn sync(sender: PublicKey, known_vault: bool) -> IncomingSync {
         IncomingSync {
             sender,
-            recipient: sender,
             vault_id: vault_id(),
             known_vault,
         }

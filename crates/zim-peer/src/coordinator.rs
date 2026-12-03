@@ -447,7 +447,7 @@ where
     /// End-to-end pull from a single peer.
     ///
     /// 1. `HeadRequest` — learn the remote tips. A member has one; a
-    ///    relay has one per branch it was pushed, junk included.
+    ///    hub has one per branch it was pushed, junk included.
     /// 2. For each tip we do not hold, greatest first ([`pull_tip`]):
     ///    bring its lineage local (manifest blobs only), decide what it
     ///    is worth, then act.
@@ -537,7 +537,7 @@ where
     }
 
     /// Tell the rest of the roster about a head we just took from
-    /// `source`. A relay keeps no list of whom it holds a vault for, so
+    /// `source`. A hub keeps no list of whom it holds a vault for, so
     /// it cannot fan a new head out; members pass it on instead. A peer
     /// that already holds the head does nothing with the announce, so
     /// this dies out after one hop past the last peer to learn of it.

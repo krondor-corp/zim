@@ -456,7 +456,7 @@ All authenticated (`RequireUser`: session cookie or a JWT signed by an
 enrolled key). Request and reply types are in `zim_api::hub::vault` and
 `zim_api::hub::account`; the client over them is `zim_api::hub::web_key`.
 Behaviour is specified in
-[The Hub As A Blind Relay](../architecture/vaults/hub.md).
+[The Hub](../architecture/vaults/hub.md).
 
 | Route | Purpose |
 |---|---|

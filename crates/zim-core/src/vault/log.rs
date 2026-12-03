@@ -138,7 +138,7 @@ pub trait VaultLog: Send + Sync + Debug + Clone + 'static {
 
     /// Every tip of the vault: each entry that no other entry names as
     /// its `previous`, greatest (height, link) first. A member's log
-    /// normally has one; a relay's has one per branch it was pushed,
+    /// normally has one; a hub's has one per branch it was pushed,
     /// valid or not, because it cannot judge them.
     async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>>;
 

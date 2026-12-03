@@ -26,7 +26,7 @@ use zim_crypto::PublicKey;
 /// The walk stops at the first manifest the log already holds, or at
 /// genesis. Height plays no part: a branch that forks below our
 /// highest entry, or ends lower than it, is stored like any other. A
-/// relay keeps every branch because it cannot tell which one is valid.
+/// hub keeps every branch because it cannot tell which one is valid.
 pub async fn apply_chain_log_only<L: VaultLog>(
     vault_id: VaultId,
     target: Head,

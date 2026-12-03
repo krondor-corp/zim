@@ -70,7 +70,7 @@ impl Cast {
         .expect("open")
     }
 
-    /// Push the chain ending at `tip` to the hub, the way a relay
+    /// Push the chain ending at `tip` to the hub, the way a hub
     /// stores it: every manifest, by its plaintext links, unjudged.
     async fn push(&self, tip: &Link) {
         let mut chain = Vec::new();

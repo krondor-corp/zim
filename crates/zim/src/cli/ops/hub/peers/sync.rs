@@ -13,8 +13,6 @@ use std::fmt;
 
 use async_trait::async_trait;
 use clap::Args;
-use zim_api::hub::DeviceKind;
-use zim_did::Did;
 use zim_peer::{PeerStore, SqlitePeerStore};
 
 use crate::cli::op::Op;

@@ -1,12 +1,12 @@
-//! The vault Details panel: manifest metadata + shareholders, flagging
+//! The vault Details panel: manifest metadata, members and sync peers, flagging
 //! which keys are the signed-in user's own enrolled devices, and whether
 //! the vault is published through the hub's public gateway.
 
 use yew::prelude::*;
 
-use zim_core::fs::ShareInfo;
 use zim_core::vault::VaultInfo;
 use zim_crypto::PublicKey;
+use zim_did::Did;
 
 use zim_api::hub::{Device, DeviceKind};
 use zim_api::Url;
@@ -28,29 +28,42 @@ pub(crate) fn details_panel(meta: &VaultInfo, devices: &[Device], web_did: &str)
                 <code style="word-break:break-all;font-size:0.72rem;">{ meta.manifest.to_string() }</code>
             </div>
             <h3 style="font-size:0.9rem;margin:1rem 0 0.5rem;">
-                { format!("Shareholders ({})", meta.shares.len()) }
+                { format!("Members ({})", meta.members.len()) }
             </h3>
             <div style="display:flex;flex-direction:column;gap:0.4rem;">
-                { for meta.shares.iter().map(|s| share_row(s, devices, web_did, &meta.author)) }
+                { for meta.members.iter().map(|m| member_row(m, devices, web_did, &meta.author)) }
             </div>
+            if !meta.sync.is_empty() {
+                <h3 style="font-size:0.9rem;margin:1rem 0 0.5rem;">
+                    { format!("Synced to ({})", meta.sync.len()) }
+                </h3>
+                <p class="muted" style="margin:0 0 0.5rem;font-size:0.8rem;">
+                    { "These hold the encrypted vault and pass it on. They cannot read it." }
+                </p>
+                <div style="display:flex;flex-direction:column;gap:0.4rem;">
+                    { for meta.sync.iter().map(sync_row) }
+                </div>
+            }
         </div>
     }
 }
 
-fn share_row(s: &ShareInfo, devices: &[Device], web_did: &str, author: &PublicKey) -> Html {
-    let mine = device_for(devices, &s.key);
-    let is_author = s.key == *author;
-    // The web key's proper identity is the account `did:web` (reached via the
-    // hub), not the `did:key` sealed into the manifest. Only swap when we can
-    // confirm this share *is* our web key (its pubkey matches the web device).
+const ROW: &str = "display:flex;align-items:center;gap:0.5rem;padding:0.5rem 0.6rem;border:1px solid hsl(var(--border));border-radius:var(--radius);";
+
+fn member_row(key: &PublicKey, devices: &[Device], web_did: &str, author: &PublicKey) -> Html {
+    let mine = device_for(devices, key);
+    let is_author = key == author;
+    // The web key's proper identity is the account `did:web`, not the
+    // `did:key` the roster lists. Only swap when we can confirm this
+    // member *is* our web key (its pubkey matches the web device).
     let is_web_key = mine.is_some_and(|d| d.kind == DeviceKind::Web);
     let did = if is_web_key && !web_did.is_empty() {
         web_did.to_string()
     } else {
-        s.identity.to_string()
+        Did::from_key(key).to_string()
     };
     html! {
-        <div style="display:flex;align-items:center;gap:0.5rem;padding:0.5rem 0.6rem;border:1px solid hsl(var(--border));border-radius:var(--radius);">
+        <div style={ROW}>
             <code style="font-size:0.72rem;word-break:break-all;">{ did }</code>
             <span style="flex:1;"></span>
             if is_author {
@@ -61,6 +74,14 @@ fn share_row(s: &ShareInfo, devices: &[Device], web_did: &str, author: &PublicKe
             } else {
                 <span class="device-row__badge">{ "external" }</span>
             }
+        </div>
+    }
+}
+
+fn sync_row(key: &PublicKey) -> Html {
+    html! {
+        <div style={ROW}>
+            <code style="font-size:0.72rem;word-break:break-all;">{ Did::from_key(key).to_string() }</code>
         </div>
     }
 }

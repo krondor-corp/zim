@@ -52,5 +52,7 @@ async-trait = "0.1"
 # Domain types: ids, keys, listings, vault/version views.
 zim-core = { path = "../zim-core" }
 zim-crypto = { path = "../zim-crypto" }
+# `did:key` spelling of roster keys in the details panel.
+zim-did = { path = "../zim-did" }
 # Hub wire types the UI shows as-is (vault list items, devices).
 zim-api = { path = "../zim-api", features = ["hub"] }

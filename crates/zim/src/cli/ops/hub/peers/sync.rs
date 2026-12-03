@@ -115,7 +115,7 @@ impl Op for Sync {
                 .map_err(|e| SyncError::Contacts(e.to_string()))?;
             // Cache the device's KEM key so vaults can be shared to it
             // without reaching it — but only if the device itself signed
-            // it. The hub relays the key; it does not get to vouch.
+            // it. The hub passes the key on; it does not get to vouch.
             if let Ok(kem_pk) = d.kem_key.verify(&d.pubkey) {
                 store
                     .set_kem_pk(&d.did(), kem_pk)

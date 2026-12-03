@@ -32,7 +32,7 @@ so it is distributed, always signed by the identity key it belongs to:
   key agreement key. An entry not signed by its device is ignored.
 
 Whoever seals to a key agreement key first verifies that signature against the
-identity they meant to share with. The hub relays keys; it cannot substitute
+identity they meant to share with. The hub passes keys on; it cannot substitute
 one for a device key it does not hold.
 
 That signature is Ed25519, so the binding is classical. An adversary able to

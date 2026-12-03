@@ -285,14 +285,10 @@ where
     // `req` accept and discard them.
 
     pub async fn handle_head(&self, _sender: PublicKey, req: HeadRequest) -> HeadReply {
-        let head = if self.log.exists(req.vault_id).await.unwrap_or(false) {
-            self.log.head(req.vault_id, None).await.ok()
-        } else {
-            None
-        };
+        let tips = self.log.tips(req.vault_id, &[]).await.unwrap_or_default();
         HeadReply {
             vault_id: req.vault_id,
-            head,
+            tips,
         }
     }
 
@@ -450,35 +446,59 @@ where
 
     /// End-to-end pull from a single peer.
     ///
-    /// 1. `HeadRequest` — learn the remote head.
-    /// 2. Bring the remote lineage local (manifest blobs only).
-    /// 3. Decide what it is worth, then act:
-    ///    - we are not a member → mirror it, unjudged ([`relay_pull`]);
-    ///    - first contact → [`validate::adopt`], then append;
-    ///    - otherwise → [`validate::judge`] against our own head, then
-    ///      fast-forward, merge, or stand pat on the surviving part.
+    /// 1. `HeadRequest` — learn the remote tips. A member has one; a
+    ///    relay has one per branch it was pushed, junk included.
+    /// 2. For each tip we do not hold, greatest first ([`pull_tip`]):
+    ///    bring its lineage local (manifest blobs only), decide what it
+    ///    is worth, then act.
     ///
-    /// Nothing reaches the log of a member before it has been judged.
+    /// One bad tip does not stop the others: a hub that was pushed junk
+    /// must not hide the valid head behind it.
     ///
-    /// [`relay_pull`]: crate::relay_pull
+    /// [`pull_tip`]: Self::pull_tip
     async fn pull_from_peer(&self, vault_id: VaultId, peer_id: PublicKey) -> anyhow::Result<()> {
         let reply = self
             .peer_sender
             .send_head(peer_id, HeadRequest { vault_id })
             .await?;
-        let Some(target) = reply.head else {
+        if reply.tips.is_empty() {
             tracing::info!(
                 vault_id = %vault_id,
                 peer_id = %peer_id.to_hex(),
                 "peer doesn't have this vault"
             );
             return Ok(());
-        };
+        }
+        let mut failed = None;
+        for target in reply.tips {
+            if let Err(e) = self.pull_tip(vault_id, target.clone(), peer_id).await {
+                tracing::warn!(%vault_id, tip = %target, "tip not taken: {e:#}");
+                failed.get_or_insert(e);
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
 
+    /// Take one remote tip:
+    ///
+    /// - we are not a member → mirror it, unjudged ([`relay_pull`]);
+    /// - first contact → [`validate::adopt`], then append;
+    /// - otherwise → [`validate::judge`] against our own head, then
+    ///   fast-forward, merge, or stand pat on the surviving part.
+    ///
+    /// Nothing reaches the log of a member before it has been judged.
+    ///
+    /// [`relay_pull`]: crate::relay_pull
+    async fn pull_tip(
+        &self,
+        vault_id: VaultId,
+        target: Head,
+        peer_id: PublicKey,
+    ) -> anyhow::Result<()> {
         if !self.log.exists(vault_id).await? {
             return self.first_contact(vault_id, target, peer_id).await;
         }
-        // A head we already hold was judged when it arrived.
+        // A tip we already hold was dealt with when it arrived.
         if !self
             .log
             .has(vault_id, target.link.clone())
@@ -493,17 +513,8 @@ where
         let ours_manifest: Manifest = self.blobs.get_cbor(&ours.link).await?;
         match ours_manifest.open(&self.secret) {
             Ok(_) => self.pull_as_member(vault_id, ours, target, peer_id).await,
-            // We hold this vault for others. Find how much of the remote
-            // chain we lack and mirror it.
-            Err(ManifestError::NotAMember) => {
-                let sample = self.log.exponential_sample(vault_id).await?;
-                let probe = self
-                    .peer_sender
-                    .send_probe(peer_id, ProbeRequest { vault_id, sample })
-                    .await?;
-                self.relay_pull(vault_id, target, probe.highest.map(|h| h.link), peer_id)
-                    .await
-            }
+            // We hold this vault for others: mirror the branch.
+            Err(ManifestError::NotAMember) => self.relay_pull(vault_id, target, peer_id).await,
             Err(e) => Err(anyhow::anyhow!("our own head does not open: {e}")),
         }
     }
@@ -512,19 +523,40 @@ where
         &self,
         vault_id: VaultId,
         target: Head,
-        ancestor: Option<Link>,
         peer_id: PublicKey,
     ) -> anyhow::Result<()> {
         crate::relay_pull::apply_chain_log_only(
             vault_id,
             target,
-            ancestor,
             peer_id,
             &self.blobs,
             &self.log,
             &self.endpoint,
         )
         .await
+    }
+
+    /// Tell the rest of the roster about a head we just took from
+    /// `source`. A relay keeps no list of whom it holds a vault for, so
+    /// it cannot fan a new head out; members pass it on instead. A peer
+    /// that already holds the head does nothing with the announce, so
+    /// this dies out after one hop past the last peer to learn of it.
+    async fn gossip(&self, vault_id: VaultId, open: &OpenManifest, head: Head, source: PublicKey) {
+        for peer_id in open.roster.peers(&self.secret.public()) {
+            if peer_id == source {
+                continue;
+            }
+            if let Err(e) = self
+                .submit(Effect::AnnounceHead {
+                    peer_id,
+                    vault_id,
+                    head: Box::new(head.clone()),
+                })
+                .await
+            {
+                tracing::debug!(%vault_id, "gossip announce: {e}");
+            }
+        }
     }
 
     // ── Sync orchestration ──
@@ -547,7 +579,7 @@ where
         let open = match head.open(&self.secret) {
             Ok(open) => open,
             Err(ManifestError::NotAMember) => {
-                return self.relay_pull(vault_id, target, None, peer_id).await
+                return self.relay_pull(vault_id, target, peer_id).await
             }
             Err(e) => anyhow::bail!("vault {vault_id}: pushed head rejected: {e}"),
         };
@@ -558,7 +590,9 @@ where
             .map_err(|e| anyhow::anyhow!("vault {vault_id}: pushed chain rejected: {e}"))?;
 
         let providers = providers(&open, &self.secret.public(), peer_id);
-        self.append_chain(vault_id, &chain, &providers).await
+        self.append_chain(vault_id, &chain, &providers).await?;
+        self.gossip(vault_id, &open, target, peer_id).await;
+        Ok(())
     }
 
     /// Weigh `target` against `ours` and act on the verdict.
@@ -624,7 +658,9 @@ where
         // an identical tree as a new commit makes two live peers adopt
         // each other's heads by minting fresh siblings forever.
         if ours.link == fork.link {
-            return self.append_chain(vault_id, &chain, &providers).await;
+            self.append_chain(vault_id, &chain, &providers).await?;
+            self.gossip(vault_id, &theirs_open, theirs, peer_id).await;
+            return Ok(());
         }
 
         // DIVERGENCE. Exactly ONE side must resolve it, or the two
@@ -982,7 +1018,7 @@ impl PeerSender for MemoryPeerSender {
             .push(SentMessage::Head(peer_id, req));
         Ok(HeadReply {
             vault_id,
-            head: None,
+            tips: Vec::new(),
         })
     }
     async fn send_probe(

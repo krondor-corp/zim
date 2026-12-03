@@ -2,9 +2,8 @@
 //!
 //! Only the write side is typed here: `GET /api/v0/blob/{hash}` replies
 //! with the **raw ciphertext body** (no JSON), which doesn't fit
-//! [`ApiRequest`]'s typed-JSON decode — callers that need it (the wasm
-//! SDK) fetch it through their own byte-level dispatch against the same
-//! route.
+//! [`ApiRequest`]'s typed-JSON decode — the web-key client
+//! ([`super::web_key::HubBlobStore`]) fetches it as a byte-level route.
 
 use reqwest::{Client as HttpClient, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};

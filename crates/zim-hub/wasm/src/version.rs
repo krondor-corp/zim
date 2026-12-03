@@ -1,8 +1,8 @@
 //! [`WasmVersion`] — a read-only view of a vault as it was at an earlier
 //! height.
 //!
-//! Every manifest pins its whole tree, so the historical head at a height
-//! fully reconstructs that version. Decryption uses this browser's share
+//! Every manifest pins its whole tree, so the manifest at a height on the
+//! trusted chain fully reconstructs that version. Decryption uses this browser's share
 //! in *that* manifest: versions from before the key was granted don't
 //! carry one and fail to open (see [`Access::Sealed`](zim_core::vault::Access::Sealed)).
 //!
@@ -14,106 +14,59 @@
 
 use std::cell::RefCell;
 
-use reqwest::Client;
 use wasm_bindgen::prelude::*;
 
-use zim_core::blobs::BlobStore;
-use zim_core::fs::{AbsPath, FsError, Manifest};
-use zim_core::vault::{Access, Vault, VaultId, VaultLog, VersionSummary};
+use zim_api::hub::web_key::{HubVault, WebKey};
+use zim_core::fs::{AbsPath, FsError};
+use zim_core::vault::{VaultId, VersionSummary};
 
-use crate::api::{self, GetLog};
-use crate::fs::{parse_base, session_key, HubBlobStore, HubVaultLog};
+use crate::api::SdkTransport;
+use crate::fs::session;
 use crate::read;
 use zim_core::fs::EntryKind;
 
-type HubVault = Vault<HubBlobStore, HubVaultLog>;
-
 #[wasm_bindgen]
 pub struct WasmVersion {
-    vault: HubVault,
-    /// The hub's current head, opened on demand to answer "has this file
-    /// changed since?". Reopened only when the head moves.
-    live: RefCell<Option<HubVault>>,
+    vault: HubVault<SdkTransport>,
+    web_key: WebKey<SdkTransport>,
+    /// The vault's current head, opened on demand to answer "has this
+    /// file changed since?" and followed from then on.
+    live: RefCell<Option<HubVault<SdkTransport>>>,
 }
 
 // Rust-only surface: the SPA links this crate directly, so these hand it
 // typed values instead of JSON for JS.
 impl WasmVersion {
     /// One page of the version chain, newest first, starting at height
-    /// `from` (default: the hub's current head) and walking back at most
-    /// `limit` versions. Each version's manifest is fetched and opened
-    /// with this browser's key to learn whether it can read it and, if
-    /// so, who wrote it.
+    /// `from` (default: the head this key trusts) and walking back at
+    /// most `limit` versions. The chain is the one below that head, by
+    /// `previous` links: the hub's log holds every branch it was pushed
+    /// and cannot say which entries are versions of the vault. Each
+    /// manifest is opened with this browser's key to learn whether it
+    /// can read it and, if so, who wrote it.
     pub async fn history(
         id: VaultId,
         hub_base: &str,
         from: Option<u64>,
         limit: u32,
     ) -> Result<Vec<VersionSummary>, JsError> {
-        let me = session_key()?;
-        let base = parse_base(hub_base)?;
-        let from = match from {
-            Some(h) => h,
-            None => HubVaultLog::new(base.clone(), me.public())
-                .height(id)
-                .await
-                .map_err(|e| JsError::new(&format!("history: {e}")))?,
-        };
-        let resp = api::call(
-            &base,
-            &Client::new(),
-            GetLog {
-                id,
-                from,
-                limit: u64::from(limit),
-            },
-        )
-        .await
-        .map_err(|e| JsError::new(&format!("history: {e}")))?;
-
-        let blobs = HubBlobStore::new(base);
-        let manifests: Vec<Result<Manifest, _>> =
-            futures::future::join_all(resp.entries.iter().map(|e| blobs.get_cbor(&e.link))).await;
-        // A manifest the hub can't serve still lists — without its header,
-        // and marked unavailable rather than sealed: a fetch failure is no
-        // evidence about access.
-        Ok(resp
-            .entries
-            .into_iter()
-            .zip(manifests)
-            .map(|(e, m)| {
-                // The author is inside the encrypted roster: a version
-                // this browser can't open doesn't say who wrote it.
-                let (author, access) = match m.map(|m| m.open(&me)) {
-                    Ok(Ok(open)) => (Some(open.author), Access::Readable),
-                    Ok(Err(_)) => (None, Access::Sealed),
-                    Err(_) => (None, Access::Unavailable),
-                };
-                VersionSummary {
-                    height: e.height,
-                    manifest: e.link,
-                    author,
-                    access,
-                }
-            })
-            .collect())
+        let (web_key, _) = session(hub_base)?;
+        web_key
+            .history(id, from, limit as usize)
+            .await
+            .map_err(|e| JsError::new(&format!("history: {e}")))
     }
 
-    /// Open vault `id` at `height` (the canonical head there).
+    /// Open vault `id` as it was at `height` on the trusted chain.
     pub async fn open(id: VaultId, height: u64, hub_base: &str) -> Result<WasmVersion, JsError> {
-        let pk = session_key()?;
-        let base = parse_base(hub_base)?;
-        let vault = Vault::open_at(
-            id,
-            height,
-            HubBlobStore::new(base.clone()),
-            HubVaultLog::new(base, pk.public()),
-            &pk,
-        )
-        .await
-        .map_err(|e| JsError::new(&format!("open version {height}: {e}")))?;
+        let (web_key, _) = session(hub_base)?;
+        let vault = web_key
+            .open_at(id, height)
+            .await
+            .map_err(|e| JsError::new(&format!("open version {height}: {e}")))?;
         Ok(WasmVersion {
             vault,
+            web_key,
             live: RefCell::new(None),
         })
     }
@@ -132,7 +85,7 @@ impl WasmVersion {
     }
 
     /// Whether the file at `path` is the same saved revision in this
-    /// version and at the hub's *current* head — its ratchet hasn't
+    /// version and at the vault's *current* head — its ratchet hasn't
     /// advanced, so there is nothing to restore. `false` when the file is
     /// gone or different now (restorable), or isn't a file in this
     /// version. Checks the head afresh on every call.
@@ -164,29 +117,24 @@ impl WasmVersion {
 }
 
 impl WasmVersion {
-    /// The live head, reusing the cached handle while the head hasn't
-    /// moved. `Vault` clones are cheap, so no borrow outlives a call.
-    async fn live(&self) -> Result<HubVault, JsError> {
-        let id = self.vault.id();
-        let head = self
-            .vault
-            .log()
-            .head(id, None)
-            .await
-            .map_err(|e| JsError::new(&format!("current head: {e}")))?;
+    /// The vault at its current head: resolved once, then followed.
+    /// `Vault` clones are cheap, so no borrow outlives a call.
+    async fn live(&self) -> Result<HubVault<SdkTransport>, JsError> {
         let cached = self.live.borrow().clone();
-        if let Some(live) = cached.filter(|v| *v.manifest_link() == head.link) {
-            return Ok(live);
-        }
-        let live = Vault::open_with_head(
-            id,
-            head.link,
-            self.vault.blobs().clone(),
-            self.vault.log().clone(),
-            self.vault.private_key(),
-        )
-        .await
-        .map_err(|e| JsError::new(&format!("open current head: {e}")))?;
+        let live = match cached {
+            Some(mut live) => {
+                self.web_key
+                    .refresh(&mut live)
+                    .await
+                    .map_err(|e| JsError::new(&format!("current head: {e}")))?;
+                live
+            }
+            None => self
+                .web_key
+                .open(self.vault.id())
+                .await
+                .map_err(|e| JsError::new(&format!("open current head: {e}")))?,
+        };
         *self.live.borrow_mut() = Some(live.clone());
         Ok(live)
     }

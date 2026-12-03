@@ -79,6 +79,7 @@ impl HubClient {
                 kind: "web".to_string(),
                 challenge,
                 signature,
+                kem_key: crate::session_signed_kem_key()?,
             },
         )
         .await

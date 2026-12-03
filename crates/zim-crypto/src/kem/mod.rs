@@ -17,6 +17,10 @@
 //! whose decapsulation key is itself a 32-byte seed expanded with
 //! SHAKE-256, so keygen from our derived seed is deterministic.
 
+mod binding;
+
+pub use binding::SignedKemKey;
+
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use serde_with::DeserializeAs as _;
@@ -44,6 +48,8 @@ pub enum KemError {
     InvalidPublicKey,
     #[error("invalid KEM ciphertext: expected {KEM_CIPHERTEXT_SIZE} bytes")]
     InvalidCiphertext,
+    #[error("KEM key is not signed by the identity it claims to belong to")]
+    BadBinding,
     #[error("system randomness unavailable: {0}")]
     Rng(String),
 }

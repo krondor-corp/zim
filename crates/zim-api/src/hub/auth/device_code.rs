@@ -76,6 +76,11 @@ pub struct DeviceCodePollBody {
     /// check only (`202` / `410`) and never enrolls.
     #[serde(default)]
     pub signature: Option<String>,
+    /// The daemon's X-Wing public key signed by its identity key (text
+    /// form of `zim_crypto::SignedKemKey`). Required whenever
+    /// `signature` is sent: the enrolling poll registers both.
+    #[serde(default)]
+    pub kem_key: Option<String>,
 }
 
 /// `poll` `200` reply: the daemon is enrolled.
@@ -93,6 +98,7 @@ pub struct DeviceCodePollOk {
 pub struct DeviceCodePollRequest {
     pub code: String,
     pub signature: Option<String>,
+    pub kem_key: Option<String>,
 }
 
 impl ApiRequest for DeviceCodePollRequest {
@@ -105,6 +111,7 @@ impl ApiRequest for DeviceCodePollRequest {
         .json(&DeviceCodePollBody {
             code: self.code,
             signature: self.signature,
+            kem_key: self.kem_key,
         })
     }
 }

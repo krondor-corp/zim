@@ -1,6 +1,6 @@
 use serde::Serialize;
 use uuid::Uuid;
-use zim_crypto::PublicKey;
+use zim_crypto::{PublicKey, SignedKemKey};
 
 use crate::database::types::DbUuid;
 use crate::database::Database;
@@ -62,6 +62,9 @@ pub struct UserPeer {
     /// RFC 7638 JWK thumbprint — `None` for rows enrolled before the
     /// thumbprint migration. These peers use the pubkey-hex JWT path.
     peer_thumbprint: Option<String>,
+    /// The device's X-Wing public key, signed by `peer_pubkey` — text
+    /// form of [`SignedKemKey`]. Verified at enrollment.
+    kem_key: String,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -71,6 +74,7 @@ pub struct UserPeerListItem {
     label: Option<String>,
     kind: String,
     created_at: String,
+    kem_key: String,
 }
 
 impl UserPeerListItem {
@@ -94,6 +98,10 @@ impl UserPeerListItem {
     }
     pub fn created_at(&self) -> &str {
         &self.created_at
+    }
+    /// The device's signed KEM key. `None` only for a corrupt row.
+    pub fn kem_key(&self) -> Option<SignedKemKey> {
+        self.kem_key.parse().ok()
     }
 }
 
@@ -124,7 +132,8 @@ impl UserPeer {
     }
 
     /// Register `pubkey` as belonging to `user_id` with the given
-    /// device class. The PK constraint on `peer_pubkey` blocks
+    /// device class, along with the KEM key it signed. The caller has
+    /// already verified `kem_key` against `pubkey`. The PK constraint on `peer_pubkey` blocks
     /// cross-user duplicates; the partial unique index on
     /// `(user_id) WHERE kind = 'web'` blocks a user from registering
     /// a second web key. Both surface as sqlx `Database` errors the
@@ -132,6 +141,7 @@ impl UserPeer {
     pub async fn create(
         user_id: Uuid,
         pubkey: &PublicKey,
+        kem_key: &SignedKemKey,
         label: Option<&str>,
         kind: PeerKind,
         db: &Database,
@@ -139,8 +149,8 @@ impl UserPeer {
         let thumbprint = pubkey.jwk_thumbprint();
         sqlx::query_as::<_, UserPeer>(
             r#"
-            INSERT INTO user_peers (peer_pubkey, user_id, label, kind, peer_thumbprint)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO user_peers (peer_pubkey, user_id, label, kind, peer_thumbprint, kem_key)
+            VALUES (?, ?, ?, ?, ?, ?)
             RETURNING *
             "#,
         )
@@ -149,6 +159,7 @@ impl UserPeer {
         .bind(label)
         .bind(kind.as_str())
         .bind(thumbprint)
+        .bind(kem_key.to_string())
         .fetch_one(&**db)
         .await
     }
@@ -229,5 +240,53 @@ impl UserPeer {
                 .fetch_optional(&**db)
                 .await?;
         Ok(row.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zim_crypto::PrivateKey;
+
+    use super::*;
+    use crate::test_fixtures::user;
+
+    #[tokio::test]
+    async fn bobs_devices_keep_the_kem_keys_they_enrolled_with() {
+        let db = Database::in_memory().await;
+        let bob = user(&db, "bob").await;
+
+        // Bob enrolls his web key and his laptop; each registers the
+        // X-Wing key it signed.
+        let web = PrivateKey::generate();
+        let laptop = PrivateKey::generate();
+        for (key, kind) in [(&web, PeerKind::Web), (&laptop, PeerKind::Daemon)] {
+            UserPeer::create(
+                bob.id(),
+                &key.public(),
+                &key.signed_kem_key(),
+                None,
+                kind,
+                &db,
+            )
+            .await
+            .unwrap();
+        }
+
+        // The roster (what the DID document and device list are built
+        // from) hands each key back, still verifiable against the device
+        // that signed it — and against no other.
+        let roster = UserPeer::list_for_user(bob.id(), &db).await.unwrap();
+        assert_eq!(roster.len(), 2);
+        for row in &roster {
+            let owner = row.peer_pubkey().unwrap();
+            let signer = if owner == web.public() { &web } else { &laptop };
+            let kem_key = row.kem_key().expect("kem key parses");
+            assert_eq!(*kem_key.verify(&owner).unwrap(), signer.kem().public());
+        }
+        let web_row = roster
+            .iter()
+            .find(|r| r.peer_pubkey() == Some(web.public()))
+            .unwrap();
+        assert!(web_row.kem_key().unwrap().verify(&laptop.public()).is_err());
     }
 }

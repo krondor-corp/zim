@@ -3,7 +3,8 @@
 //! Per the did:web resolution convention, `did:web:<host>:u:<user_id>`
 //! resolves to `https://<host>/u/<user_id>/did.json`. The document lists
 //! **one key per enrolled device** (web key + daemons), straight from
-//! `user_peers` — so resolving a user's DID yields the full, current set of
+//! `user_peers`, and under `keyAgreement` the X-Wing KEM key each device
+//! registered (signed by that device, so the hub cannot substitute one) — so resolving a user's DID yields the full, current set of
 //! pubkeys that can act as them. This is the foundation for identity-based
 //! vault sharing: seal a vault secret to every key the DID resolves to, and
 //! new devices gain access as soon as they're enrolled.
@@ -24,7 +25,7 @@ use axum::{Json, Router};
 use uuid::Uuid;
 use zim_crypto::PublicKey;
 // Emit the same document type the daemons/SDK parse — one definition.
-use zim_did::{DidDocument, VerificationMethod};
+use zim_did::{DidDocument, KeyAgreement, VerificationMethod};
 
 use crate::database::models::UserPeer;
 use crate::state::AppState;
@@ -80,9 +81,21 @@ async fn did_doc(State(state): State<AppState>, Path(user_id): Path<String>) -> 
         })
         .collect();
 
+    let key_agreement: Vec<KeyAgreement> = peers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            Some(KeyAgreement {
+                id: format!("{user_did}#kem-{i}"),
+                signed_kem_key: p.kem_key()?,
+            })
+        })
+        .collect();
+
     Json(DidDocument {
         id: user_did,
         verification_method,
+        key_agreement,
     })
     .into_response()
 }

@@ -191,16 +191,17 @@ hub_enroll() {
     }
     local devseed="$PROJECT_ROOT/target/debug/zim-hub-devseed"
 
-    # Collect LABEL=PUBKEY for every dev node.
+    # Collect LABEL=PUBKEY,KEMKEY for every dev node.
     local args=()
     for n in $(get_node_names); do
-        local pk
+        local pk kem
         pk="$(node_id "$n")"
-        if [[ -z "$pk" ]]; then
-            echo -e "${YELLOW}  skipping $n — could not read its pubkey${NC}"
+        kem="$(node_kem_key "$n")"
+        if [[ -z "$pk" || -z "$kem" ]]; then
+            echo -e "${YELLOW}  skipping $n — could not read its keys${NC}"
             continue
         fi
-        args+=("$n=$pk")
+        args+=("$n=$pk,$kem")
     done
     if [[ ${#args[@]} -eq 0 ]]; then
         echo -e "${RED}no node pubkeys — start daemons first: ./bin/dev run -b${NC}"

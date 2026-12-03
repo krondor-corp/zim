@@ -77,6 +77,9 @@ mod tests {
     fn device(key: &PublicKey, kind: DeviceKind) -> Device {
         Device {
             pubkey: *key,
+            // Routing is what these stories are about; the KEM key is
+            // not consulted here, so any well-formed one will do.
+            kem_key: PrivateKey::generate().signed_kem_key(),
             did: None,
             label: None,
             kind,

@@ -19,7 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 use zim_core::vault::{Head, VaultId};
-use zim_crypto::PublicKey;
+use zim_crypto::{PublicKey, SignedKemKey};
 
 // ─── Head ───────────────────────────────────────────────────────────
 
@@ -121,6 +121,25 @@ pub struct PongReply {
     pub peer_id: String,
     pub version: String,
     pub uptime_secs: u64,
+}
+
+// ─── KEM key ────────────────────────────────────────────────────────
+
+/// "What is your X-Wing public key?" Asked before sealing a vault share
+/// to a peer known only by its Ed25519 identity (a `did:key` contact):
+/// the KEM key cannot be derived from that identity, so the peer hands
+/// it over, signed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct KemKeyRequest;
+
+/// Reply to [`KemKeyRequest`]: the responder's KEM public key signed by
+/// its identity key. The asker verifies it against the identity it
+/// dialed — never trusts it as-is. That signature is classical
+/// (Ed25519): forging it is an active attack at share time, not
+/// harvest-now-decrypt-later.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KemKeyReply {
+    pub key: SignedKemKey,
 }
 
 // ─── Head advanced (push) ───────────────────────────────────────────

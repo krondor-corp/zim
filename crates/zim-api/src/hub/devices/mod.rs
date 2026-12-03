@@ -11,7 +11,7 @@ mod wire;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use zim_crypto::PublicKey;
+use zim_crypto::{PublicKey, SignedKemKey};
 use zim_did::Did;
 
 /// Device class. Same lowercase tags the hub stores (`web` | `daemon`).
@@ -54,6 +54,11 @@ pub struct Device {
     /// that is `None`, and `None` goes back out as `""`.
     #[serde(default, with = "wire::empty_is_none")]
     pub did: Option<Did>,
+    /// The device's X-Wing public key, signed by `pubkey`. The hub
+    /// checked the signature at enrollment; a consumer that seals to it
+    /// verifies again (`kem_key.verify(&pubkey)`) rather than trust the
+    /// hub's word.
+    pub kem_key: SignedKemKey,
     pub label: Option<String>,
     pub kind: DeviceKind,
     #[serde(default, with = "wire::timestamp")]

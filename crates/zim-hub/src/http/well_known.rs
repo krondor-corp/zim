@@ -16,7 +16,7 @@ use axum::routing::get;
 use axum::Json;
 use axum::Router;
 // Emit the same document type the daemons/SDK parse — one definition.
-use zim_did::{DidDocument, VerificationMethod};
+use zim_did::{DidDocument, KeyAgreement, VerificationMethod};
 
 use crate::state::AppState;
 
@@ -27,7 +27,8 @@ pub fn router(state: AppState) -> Router<AppState> {
 }
 
 async fn did_doc(State(state): State<AppState>) -> Json<DidDocument> {
-    let pk = state.peer.secret().public();
+    let secret = state.peer.secret();
+    let pk = secret.public();
     // `did:key:z6Mk…` for the hub's own iroh identity. The pubkey is
     // the multibase tail. We rebuild it through `zim_did` so the
     // encoding stays in lockstep with the rest of the workspace.
@@ -44,6 +45,13 @@ async fn did_doc(State(state): State<AppState>) -> Json<DidDocument> {
             // `#key-0` is just a per-entry label (nothing references it).
             id: format!("{}#key-0", state.did),
             public_key_multibase: multibase,
+        }],
+        // The hub's own X-Wing key. The hub is never a vault member;
+        // this is what a publisher seals the out-of-band detached share
+        // to when publishing a vault through the gateway.
+        key_agreement: vec![KeyAgreement {
+            id: format!("{}#kem-0", state.did),
+            signed_kem_key: secret.signed_kem_key(),
         }],
     })
 }

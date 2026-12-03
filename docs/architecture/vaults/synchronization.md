@@ -8,7 +8,9 @@ state itself.
 
 The peer protocol runs bincode request/reply messages over iroh QUIC using ALPN
 `/zim-peer/0`. Its vault messages cover head lookup, exponential probes,
-ancestor lookup, head advancement, and connectivity pings.
+ancestor lookup, head advancement, and connectivity pings. One further message,
+`KemKey`, is not about a vault: it returns the responder's X-Wing public key
+signed by its identity key (see [Sharing](sharing.md#key-agreement-keys)).
 
 Connections are TLS 1.3 over QUIC, mutually authenticated by each endpoint's
 Ed25519 key (the peer identity key doubles as the iroh secret key). Every

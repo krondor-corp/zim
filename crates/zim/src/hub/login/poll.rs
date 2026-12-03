@@ -28,6 +28,9 @@ pub(super) async fn until_enrolled(
     payload.extend_from_slice(code.as_bytes());
     payload.extend_from_slice(&secret.public().to_bytes());
     let signature = hex::encode(secret.sign(&payload).to_bytes());
+    // Registered in the same poll: the X-Wing key vault shares for this
+    // daemon are sealed to, signed by its identity key.
+    let kem_key = secret.signed_kem_key().to_string();
 
     loop {
         if Instant::now() >= deadline {
@@ -38,6 +41,7 @@ pub(super) async fn until_enrolled(
         let res = DeviceCodePollRequest {
             code: code.to_string(),
             signature: Some(signature.clone()),
+            kem_key: Some(kem_key.clone()),
         }
         .build_request(client.base(), client.http())
         .send()

@@ -29,8 +29,8 @@
 
 use crate::iroh_transport::IrohPeerSender;
 use crate::messages::{
-    Ack, AncestorReply, AncestorRequest, HeadAdvanced, HeadReply, HeadRequest, PingRequest,
-    PongReply, ProbeReply, ProbeRequest,
+    Ack, AncestorReply, AncestorRequest, HeadAdvanced, HeadReply, HeadRequest, KemKeyReply,
+    KemKeyRequest, PingRequest, PongReply, ProbeReply, ProbeRequest,
 };
 
 // ---------------------------------------------------------------------
@@ -126,4 +126,5 @@ wire_protocol! {
     Ancestor     ( AncestorRequest, AncestorReply, handle_ancestor ),
     HeadAdvanced ( HeadAdvanced,    Ack,           handle_head_advanced ),
     Ping         ( PingRequest,     PongReply,     handle_ping ),
+    KemKey       ( KemKeyRequest,   KemKeyReply,   handle_kem_key ),
 }

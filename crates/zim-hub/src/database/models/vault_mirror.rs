@@ -111,8 +111,7 @@ mod tests {
     use zim_crypto::{EntryRatchet, PrivateKey};
 
     use super::*;
-    use crate::database::models::{PeerKind, UserPeer};
-    use crate::test_fixtures::user;
+    use crate::test_fixtures::{enroll_daemon, user};
 
     fn site() -> VaultId {
         VaultId::from_hash(Hash::new(b"alice's site"))
@@ -179,14 +178,8 @@ mod tests {
         let alice = user(&db, "alice").await;
         let bob = user(&db, "bob").await;
         let hub = PrivateKey::generate();
-        let alices_laptop = PrivateKey::generate().public();
-        let bobs_laptop = PrivateKey::generate().public();
-        UserPeer::create(alice.id(), &alices_laptop, None, PeerKind::Daemon, &db)
-            .await
-            .unwrap();
-        UserPeer::create(bob.id(), &bobs_laptop, None, PeerKind::Daemon, &db)
-            .await
-            .unwrap();
+        let alices_laptop = enroll_daemon(&db, &alice).await;
+        let bobs_laptop = enroll_daemon(&db, &bob).await;
 
         // Before Alice publishes, nobody's push counts as a publisher's.
         assert!(

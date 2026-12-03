@@ -86,6 +86,17 @@ async fn poll_code(State(hub): State<MockHub>, Json(body): Json<DeviceCodePollBo
         body.signature.is_some(),
         "daemon polls with its possession proof"
     );
+    // …and registers its X-Wing key in the same poll, signed by the
+    // identity it committed to at start.
+    let committed = hub.committed.lock().unwrap().clone().unwrap();
+    let committed = zim_crypto::PublicKey::from_hex(&committed).unwrap();
+    let kem_key: zim_crypto::SignedKemKey = body
+        .kem_key
+        .as_deref()
+        .expect("daemon polls with its KEM key")
+        .parse()
+        .unwrap();
+    assert!(kem_key.verify(&committed).is_ok());
     let polls = {
         let mut polls = hub.polls.lock().unwrap();
         *polls += 1;

@@ -64,8 +64,8 @@ pub use effect::Effect;
 pub use iroh_transport::{IrohPeerSender, SyncProtocol, ALPN};
 pub use log::{MemoryVaultLog, SqliteVaultLog};
 pub use messages::{
-    Ack, AncestorReply, AncestorRequest, HeadAdvanced, HeadReply, HeadRequest, PingRequest,
-    PongReply, ProbeReply, ProbeRequest,
+    Ack, AncestorReply, AncestorRequest, HeadAdvanced, HeadReply, HeadRequest, KemKeyReply,
+    KemKeyRequest, PingRequest, PongReply, ProbeReply, ProbeRequest,
 };
 pub use peer::{Discovery, Peer, PeerBuilder, VaultListing, VaultLookupError};
 pub use peers::{MemoryPeerStore, PeerEntry, PeerStore, PeerStoreError, SqlitePeerStore};

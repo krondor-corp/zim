@@ -13,8 +13,9 @@
 //! (`ZIM_HUB_AUTH=dev-trust`), no Google account involved.
 //!
 //! It does NOT mint a web key — that's a browser-resident keypair the
-//! user still onboards manually (the workspace UI gates on it). This
-//! only stands in for the daemon enrollments.
+//! user still onboards manually (the workspace UI gates on it). It can
+//! enroll one whose keys it is handed (a trailing `,web`), which is how
+//! the e2e harness gives its web-key actor an account.
 //!
 //! Usage:
 //!
@@ -25,7 +26,8 @@
 //! ```
 //!
 //! Each positional arg is `LABEL=PUBKEYHEX,KEMKEY` (label optional — a
-//! bare `PUBKEYHEX,KEMKEY` enrolls with no label). `KEMKEY` is the
+//! bare `PUBKEYHEX,KEMKEY` enrolls with no label). `PUBKEYHEX,KEMKEY,web`
+//! enrolls the key as the account's web key instead of a daemon. `KEMKEY` is the
 //! daemon's signed X-Wing key from its `/_status/identity`. Re-running is idempotent: an
 //! already-enrolled pubkey is left alone, and the user is upgraded to
 //! admin+authorized if it wasn't already.
@@ -48,8 +50,9 @@ const DEFAULT_EMAIL: &str = "dev@example.com";
 struct Peer {
     label: Option<String>,
     pubkey: PublicKey,
-    /// The daemon's signed X-Wing key, verified against `pubkey`.
+    /// The device's signed X-Wing key, verified against `pubkey`.
     kem_key: Signed<KemPublicKey>,
+    kind: PeerKind,
 }
 
 #[tokio::main]
@@ -122,7 +125,7 @@ async fn run() -> anyhow::Result<()> {
         }
     };
 
-    // 2. Enroll each daemon pubkey as a Daemon-kind device.
+    // 2. Enroll each device under the user.
     for peer in &peers {
         let label = peer.label.as_deref();
         match UserPeer::find_by_pubkey(&peer.pubkey, &db)
@@ -148,7 +151,7 @@ async fn run() -> anyhow::Result<()> {
                     &peer.pubkey,
                     &peer.kem_key,
                     label,
-                    PeerKind::Daemon,
+                    peer.kind,
                     &db,
                 )
                 .await
@@ -162,7 +165,7 @@ async fn run() -> anyhow::Result<()> {
         }
     }
 
-    println!("\nseeded {} daemon(s) for {email}", peers.len());
+    println!("\nseeded {} device(s) for {email}", peers.len());
     Ok(())
 }
 
@@ -176,9 +179,13 @@ fn parse_peers(args: impl Iterator<Item = String>) -> anyhow::Result<Vec<Peer>> 
             Some((l, k)) => (Some(l.to_string()), k.to_string()),
             None => (None, arg),
         };
+        let (keys, kind) = match keys.strip_suffix(",web") {
+            Some(keys) => (keys, PeerKind::Web),
+            None => (keys.as_str(), PeerKind::Daemon),
+        };
         let (hex, kem) = keys
             .split_once(',')
-            .ok_or_else(|| anyhow!("`{keys}`: expected PUBKEYHEX,KEMKEY"))?;
+            .ok_or_else(|| anyhow!("`{keys}`: expected PUBKEYHEX,KEMKEY[,web]"))?;
         let pubkey =
             PublicKey::from_hex(hex.trim()).map_err(|e| anyhow!("bad pubkey hex `{hex}`: {e}"))?;
         let kem_key: Signed<KemPublicKey> = kem
@@ -191,6 +198,7 @@ fn parse_peers(args: impl Iterator<Item = String>) -> anyhow::Result<Vec<Peer>> 
             label,
             pubkey,
             kem_key,
+            kind,
         });
     }
     Ok(out)

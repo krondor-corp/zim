@@ -4,11 +4,23 @@
 //! The hub reads a vault here only through a publish grant (see
 //! [`VaultMirror`]): a share sealed to the hub's key agreement key and
 //! kept off the manifest and off the roster. Publishing is out of band
-//! of the sync protocol — the hub is never a member. A grant counts
-//! while its user still owns a member key in the head's decrypted
-//! roster; the first grant that opens the head wins. A revocation
-//! re-seeds the vault's root lineage, so earlier grants stop opening it
-//! and the vault reads as unpublished until someone publishes again.
+//! of the sync protocol — the hub is never a member.
+//!
+//! The hub's log holds every branch it was pushed, so the gateway
+//! resolves the head to serve with the same rules a web key uses
+//! (`zim_core::vault::validate`), reading with the grant instead of a
+//! member key. A grant counts while its user still owns a member key
+//! in the resolved head's decrypted roster; the first grant that
+//! serves wins.
+//!
+//! It fails closed. A removal re-seeds the vault's root lineage, so
+//! the head after it does not open with an earlier grant, and the hub
+//! cannot tell that head from junk. If it skipped what it cannot read,
+//! a removed member — who can still extend the old lineage — would
+//! decide what the link serves. So a tip built on readable history
+//! that the grant cannot fully validate makes the vault read as
+//! unpublished until its publisher publishes again (or prunes the tip,
+//! if it was junk). Spec: `docs/architecture/vaults/hub.md`.
 //!
 //! A file is served with its mime type. A folder serves its `index.html`
 //! when it has one, else a listing. Published content is not the hub's,
@@ -23,11 +35,12 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
 use zim_core::fs::{AbsPath, Entry};
+use zim_core::linked_data::Link;
+use zim_core::vault::validate::{self, Reader, Rejection, ValidateError};
 use zim_core::vault::{Vault, VaultId};
-use zim_crypto::SealedShare;
 use zim_peer::{BlobsProvider, SqliteVaultLog, VaultLog};
 
-use crate::database::models::{UserPeer, VaultMirror};
+use crate::database::models::{UserPeer, VaultMirror, VaultPrune};
 use crate::state::AppState;
 
 /// Scripts may run, but in an opaque origin with no claim on the hub's.
@@ -90,7 +103,9 @@ async fn serve(state: &AppState, vault_id: VaultId, path: &str) -> Response {
     }
 }
 
-/// Open the head through the first grant whose user is still a member.
+/// Serve through the first grant that resolves to a head its
+/// publisher is still a member of, and remember that head as the
+/// grant's anchor.
 async fn open_published(state: &AppState, vault_id: VaultId) -> Option<Published> {
     let grants = match VaultMirror::for_vault(vault_id, &state.db).await {
         Ok(grants) => grants,
@@ -100,32 +115,77 @@ async fn open_published(state: &AppState, vault_id: VaultId) -> Option<Published
         }
     };
     for grant in grants {
-        if let Some(vault) = open_grant(state, vault_id, grant.user_id, &grant.share).await {
-            return Some(vault);
+        let Some(vault) = open_grant(state, vault_id, &grant).await else {
+            continue;
+        };
+        if grant.anchor.as_ref() != Some(vault.manifest_link()) {
+            let head = vault.manifest_link();
+            if let Err(e) = VaultMirror::set_anchor(vault_id, grant.user_id, head, &state.db).await
+            {
+                tracing::warn!(%vault_id, "store gateway anchor: {e}");
+            }
         }
+        return Some(vault);
     }
     None
 }
 
-/// Open `vault_id`'s head through `share`, a grant from `user_id` — or
-/// nothing, when the hub does not hold the vault, the share does not
-/// open the head (most likely a revocation re-seeded it since), or the
-/// publisher is no longer in the roster the share decrypts.
+/// Open `vault_id` at its valid head as `grant` reads it — or nothing,
+/// when the hub does not hold the vault, the grant opens none of it, a
+/// tip built on readable history does not validate (most likely a
+/// removal re-seeded the vault since), or the publisher is no longer in
+/// the roster the grant decrypts.
 pub(crate) async fn open_grant(
     state: &AppState,
     vault_id: VaultId,
-    user_id: uuid::Uuid,
-    share: &SealedShare,
+    grant: &VaultMirror,
 ) -> Option<Published> {
     let coord = state.peer.coord();
-    let head = coord.log().head(vault_id, None).await.ok()?;
+    let blobs = coord.blobs();
+    let kem = state.peer.secret().kem();
+    let reader = Reader::Grant {
+        share: &grant.share,
+        kem: &kem,
+    };
+
+    // The publisher's own prunes apply: that is how they clear junk.
+    let hidden = VaultPrune::for_user(grant.user_id, vault_id, &state.db)
+        .await
+        .unwrap_or_default();
+    let tips: Vec<Link> = coord
+        .log()
+        .tips(vault_id, &hidden)
+        .await
+        .ok()?
+        .into_iter()
+        .map(|tip| tip.link)
+        .collect();
+
+    let anchor = match &grant.anchor {
+        Some(anchor) => anchor.clone(),
+        None => first_readable(blobs, reader, vault_id, &tips).await?,
+    };
+    let resolution = match validate::resolve(blobs, reader, &anchor, &tips).await {
+        Ok(resolution) => resolution,
+        Err(e) => {
+            tracing::debug!(%vault_id, "gateway grant does not resolve a head: {e}");
+            return None;
+        }
+    };
+    for tip in &resolution.invalid {
+        if !is_foreign(blobs, reader, &resolution.head.link, tip).await {
+            tracing::debug!(%vault_id, %tip, "gateway closed: a tip on readable history does not validate");
+            return None;
+        }
+    }
+
     let vault = match Vault::open_with_share(
         vault_id,
-        head.link,
-        coord.blobs().clone(),
+        resolution.head.link,
+        blobs.clone(),
         coord.log().clone(),
         state.peer.secret(),
-        share,
+        &grant.share,
     )
     .await
     {
@@ -137,7 +197,7 @@ pub(crate) async fn open_grant(
     };
     let members: Vec<_> = vault.roster().member_ids().copied().collect();
     for member in &members {
-        if UserPeer::user_owns_pubkey(user_id, member, &state.db)
+        if UserPeer::user_owns_pubkey(grant.user_id, member, &state.db)
             .await
             .unwrap_or(false)
         {
@@ -146,6 +206,37 @@ pub(crate) async fn open_grant(
     }
     tracing::debug!(%vault_id, "gateway grant's publisher is no longer a member");
     None
+}
+
+/// First use of a grant: the highest tip it opens that chains to the
+/// vault id.
+async fn first_readable(
+    blobs: &BlobsProvider,
+    reader: Reader<'_>,
+    vault_id: VaultId,
+    tips: &[Link],
+) -> Option<Link> {
+    for tip in tips {
+        if let Ok(head) = validate::adopt(blobs, reader, vault_id, tip).await {
+            return Some(head.link);
+        }
+    }
+    None
+}
+
+/// Whether an invalid `tip` has nothing to do with the history the
+/// grant reads: it is not a manifest, belongs to no chain of this
+/// vault, or forks from below where the grant starts (the lineage
+/// before a re-publish). Such a tip can neither be a removal the grant
+/// missed nor carry anything the grant would open, so it is ignored.
+/// Every other invalid tip closes the gateway.
+async fn is_foreign(blobs: &BlobsProvider, reader: Reader<'_>, head: &Link, tip: &Link) -> bool {
+    matches!(
+        validate::judge(blobs, reader, head, tip).await,
+        Err(ValidateError::Invalid(
+            Rejection::Undecodable | Rejection::Unchained | Rejection::ForkUnreadable
+        ))
+    )
 }
 
 async fn file(vault: &Published, at: &AbsPath, entry: &Entry) -> Response {

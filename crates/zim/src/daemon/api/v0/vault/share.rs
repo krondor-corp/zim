@@ -38,6 +38,13 @@ pub async fn handler(
 ) -> Result<impl IntoResponse, ShareError> {
     let identity = Did::parse(&req.peer).map_err(|e| ShareError::BadPeer(e.to_string()))?;
     let (members, host) = members_for(&state, &identity).await?;
+    // Members reached through a hub: any of them may be a web key,
+    // which finds the vault by invite, not by push.
+    let hosted = if host.is_some() {
+        members.clone()
+    } else {
+        Vec::new()
+    };
     for member in members {
         vault
             .add_member(member)
@@ -63,6 +70,7 @@ pub async fn handler(
     // construction), an existing one fast-forwards. Fire-and-forget; if
     // a peer is offline it misses this and re-running `share` re-fires.
     state.peer().announce_head(&vault, head.clone()).await;
+    super::invite::invite(&state, vault.id(), vault.label(), &hosted).await;
 
     Ok((
         http::StatusCode::OK,

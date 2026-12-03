@@ -136,11 +136,7 @@ impl VaultLog for MemLog {
         Ok(())
     }
 
-    async fn tips(
-        &self,
-        id: VaultId,
-        hidden: &[Link],
-    ) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
+    async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
         let entries: Vec<_> = self
             .inner
             .lock()
@@ -153,7 +149,7 @@ impl VaultLog for MemLog {
                     .collect()
             })
             .unwrap_or_default();
-        Ok(leaf_tips(&entries, hidden))
+        Ok(leaf_tips(&entries))
     }
 
     async fn height(&self, id: VaultId) -> Result<u64, VaultLogError<Self::Error>> {

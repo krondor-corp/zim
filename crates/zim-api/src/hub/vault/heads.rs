@@ -6,9 +6,9 @@ use zim_core::vault::{Head, VaultId};
 
 use crate::ApiRequest;
 
-/// The vault's tips, greatest (height, link) first, minus those the
-/// caller's account pruned. The hub cannot judge them: some may be
-/// junk, and the caller resolves the valid head itself.
+/// The vault's tips, greatest (height, link) first. The hub cannot
+/// judge them: some may be junk, and the caller resolves the valid
+/// head itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeadsResponse {
     pub tips: Vec<Head>,

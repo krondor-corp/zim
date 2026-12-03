@@ -46,18 +46,14 @@ impl VaultLog for SqliteVaultLog {
         strings.iter().map(|s| link(s)).collect()
     }
 
-    async fn tips(
-        &self,
-        id: VaultId,
-        hidden: &[Link],
-    ) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
+    async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
         let rows = LogEntry::entries(&self.db, id).map_err(VaultLogError::Provider)?;
         let mut entries = Vec::with_capacity(rows.len());
         for (current, previous, height) in rows {
             let previous = previous.as_deref().map(link).transpose()?;
             entries.push((Head::new(link(&current)?, height), previous));
         }
-        Ok(leaf_tips(&entries, hidden))
+        Ok(leaf_tips(&entries))
     }
 
     async fn append(

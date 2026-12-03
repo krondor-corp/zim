@@ -107,7 +107,7 @@ impl Cast {
     }
 
     async fn hub_tips(&self) -> Vec<Link> {
-        let tips = self.hub.tips(self.id(), &[]).await.unwrap();
+        let tips = self.hub.tips(self.id()).await.unwrap();
         tips.into_iter().map(|tip| tip.link).collect()
     }
 }

@@ -1,5 +1,5 @@
-//! `POST /api/v0/vaults/{vault_id}/prune` — stop serving the caller
-//! entries it found invalid.
+//! `POST /api/v0/vaults/{vault_id}/prune` — drop entries the caller
+//! found invalid from the hub's log.
 
 use reqwest::{Client as HttpClient, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
@@ -20,9 +20,10 @@ pub struct PruneBody {
 /// Replies 204. **Hub route to mirror:**
 /// `POST /api/v0/vaults/:vault_id/prune` (RequireUser).
 ///
-/// A prune is the caller's own verdict. The hub hides the entries from
-/// the caller's account (and from the gateway, for a vault that account
-/// publishes) and from no one else: it cannot check the claim.
+/// The hub removes the entries from the vault's log for everyone. It
+/// cannot check the claim, so an account can prune a valid head; any
+/// member daemon pushes that head back on its next sync. Blobs are
+/// not touched.
 pub struct PruneRequest {
     pub vault_id: VaultId,
     pub links: Vec<Link>,

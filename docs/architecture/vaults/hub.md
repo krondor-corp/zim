@@ -130,31 +130,55 @@ with its current head as the anchor (`WebKey::refresh`).
 
 ## Prune
 
-`POST /api/v0/vaults/:id/prune` with `{ "links": [...] }`.
+`POST /api/v0/vaults/:id/prune` with `{ "links": [...] }` (at most 1024).
 
-**A prune is one account's verdict, and the hub applies it only to that
-account.** The hub records `(account, vault, link)`. From then on the tips it
-serves that account, and the tips its gateway considers for that account's
-publication, leave those entries out. Nothing is deleted, and no other
-account's view changes.
+**A prune is global.** The hub removes the named entries from the vault's log,
+for everyone: they are no longer tips, for any account's web key, for the
+gateway, or for a daemon that pulls. The web key sends one for the tips it
+could not validate: junk, and branches it cannot traverse.
 
-**This deviates from the brief**, which had the hub hide a pruned branch from
-everyone and delete it after a grace period. The reason: the hub cannot check
-a prune. If one account's prune hid a branch from all accounts, then any
-enrolled account that knew a vault id could hide the valid head from every web
-key (a freshness attack by, for example, a removed member), and a removed
-member could hide the branch that removed them and steer a published site to
-their own fork. Scoping a prune to the account that made it removes both
-attacks and costs each member account one validation of the same junk, which
-it must do anyway.
+The hub removes log entries only. It does not delete blobs. A pruned branch
+may share blobs with a valid one, and the web key's trust anchor may sit on an
+entry someone else pruned; with the blobs kept, both still resolve.
 
-Consequences:
+**Follow-up, out of scope for this stack:** reclaiming the storage of pruned
+branches. That belongs with a per-account storage quota, which decides whose
+blobs they are.
 
-- The hub retains pruned branches indefinitely. There is no grace period
-  because nothing is scheduled for deletion. Reclaiming storage from junk
-  needs a quota design; **out of scope here**.
-- Daemons do not prune at the hub. They re-judge a junk tip when they see it
-  and drop it.
+### Accepted risk: an account can prune a valid head
+
+The hub cannot check a prune, and any signed-in account that knows a vault id
+can send one. So an account can prune the valid head.
+
+- It heals itself. A member daemon announces its head to the hub on every
+  reconcile sweep; the hub no longer holds the entry, pulls the chain and has
+  the head back.
+- A reader that has opened the vault before is not moved by it. Its anchor is
+  the head it validated; with that head pruned, the remaining tips are judged
+  against the anchor and lose. It sees a stale vault until the head returns,
+  not a wrong one. The gateway's anchor works the same way.
+- A web key with no anchor (first contact) that arrives while the valid head
+  is pruned can adopt a removed member's fork if that is all the hub holds.
+  Rule 2 corrects it at the next open after the head returns.
+- Until the head returns, a web key cannot write: the hub takes a new head
+  only on top of an entry it holds. If every entry was pruned the web key
+  cannot open the vault at all (the hub answers that it holds nothing).
+- A vault whose members are all web keys has no daemon to push the head back,
+  so for such a vault a prune of the valid head is not undone. A web key
+  could restore it by posting its anchor's chain again from genesis. **Not
+  built; open item.**
+
+We expect prunes to be rare.
+
+**For review:** one case is not rare. A member that was removed and still
+opens the vault with its web key cannot traverse the branch that removed it,
+so its client prunes that branch every time it opens the vault. No malice is
+needed. The daemons put it back at their next sweep. The web key could stop
+pruning branches it merely cannot read and prune only what is malformed; that
+is a change to the decision above, so it is not made here.
+
+Daemons do not prune at the hub. They judge a junk tip when they pull it and
+drop it.
 
 ## Finding Vaults: The Account Index And The Inbox
 
@@ -231,7 +255,7 @@ member.
 The gateway applies the same validation rules as the web key, with the
 detached share in place of a member's key (`validate::Reader`):
 
-1. Take the vault's tips, minus those the publishing account has pruned.
+1. Take the vault's tips, the same set every reader is served.
 2. First use: `adopt` the highest tip that opens with the share. Afterwards:
    `resolve` the tips against the anchor stored with the grant
    (`vault_mirrors.anchor`), and store the new head as the anchor.
@@ -261,14 +285,12 @@ So an unreadable tip closes the gateway.
 - After a removal the publisher republishes, which seals a fresh share. This
   is the behaviour before this change too.
 - A tip that extends readable history with a manifest the share does not open
-  also closes the gateway, whoever pushed it. The publisher's web key prunes
-  it the next time it opens the vault (the prune is the publisher's own, so
-  the gateway honours it), and the link works again. **This is a
+  also closes the gateway, whoever pushed it. Any member's web key prunes it
+  the next time it opens the vault, and the link works again. **This is a
   denial-of-service lever** for any enrolled device that knows the vault id
   and can fetch its head. The alternative is the hijack above.
-- Only a web key prunes. A publisher with daemons and no web key has no way to
-  clear such a tip short of publishing again after the next valid write.
-  **Open item.**
+- Only a web key prunes. A vault whose members are all daemons has no one to
+  clear such a tip. **Open item.**
 
 ## What The Hub Learns
 

@@ -154,7 +154,7 @@ impl<T: Transport> WebKey<T> {
     /// Staged, unsaved changes are dropped when it does.
     pub async fn refresh(&self, vault: &mut HubVault<T>) -> Result<bool, WebKeyError> {
         let id = vault.id();
-        let tips = vault.log().tips(id, &[]).await?;
+        let tips = vault.log().tips(id).await?;
         let at_head = |head: &Head| head.link.hash() == vault.manifest_link().hash();
         if matches!(tips.as_slice(), [only] if at_head(only)) {
             return Ok(false);

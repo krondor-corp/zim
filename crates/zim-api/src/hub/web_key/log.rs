@@ -40,13 +40,13 @@ impl<T: Transport> VaultLog for HubVaultLog<T> {
     type Error = TransportError;
 
     async fn exists(&self, id: VaultId) -> LogResult<bool> {
-        Ok(!self.tips(id, &[]).await?.is_empty())
+        Ok(!self.tips(id).await?.is_empty())
     }
 
     /// The tips at `height`. Entries below the tips are not listed by
     /// a hub; walk `previous` links from a resolved head instead.
     async fn heads(&self, id: VaultId, height: u64) -> LogResult<Vec<Link>> {
-        let tips = self.tips(id, &[]).await?;
+        let tips = self.tips(id).await?;
         Ok(tips
             .into_iter()
             .filter(|tip| tip.height == height)
@@ -72,23 +72,17 @@ impl<T: Transport> VaultLog for HubVaultLog<T> {
         Ok(())
     }
 
-    /// The hub's tips, minus what this account pruned there. `hidden`
-    /// only filters the reply: the hub decides what a hidden tip
-    /// uncovers, and it does that for prunes, not for this argument.
-    async fn tips(&self, id: VaultId, hidden: &[Link]) -> LogResult<Vec<Head>> {
-        let tips = match call(&self.transport, HeadsRequest { vault_id: id }).await {
-            Ok(reply) => reply.tips,
-            Err(e) if e.is_not_found() => Vec::new(),
-            Err(e) => return Err(e.into()),
-        };
-        Ok(tips
-            .into_iter()
-            .filter(|tip| !hidden.iter().any(|h| h.hash() == tip.link.hash()))
-            .collect())
+    /// Every tip the hub holds, unjudged.
+    async fn tips(&self, id: VaultId) -> LogResult<Vec<Head>> {
+        match call(&self.transport, HeadsRequest { vault_id: id }).await {
+            Ok(reply) => Ok(reply.tips),
+            Err(e) if e.is_not_found() => Ok(Vec::new()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     async fn height(&self, id: VaultId) -> LogResult<u64> {
-        let tips = self.tips(id, &[]).await?;
+        let tips = self.tips(id).await?;
         tips.iter()
             .map(|tip| tip.height)
             .max()
@@ -96,7 +90,7 @@ impl<T: Transport> VaultLog for HubVaultLog<T> {
     }
 
     async fn has(&self, id: VaultId, link: Link) -> LogResult<Vec<u64>> {
-        let tips = self.tips(id, &[]).await?;
+        let tips = self.tips(id).await?;
         Ok(tips
             .into_iter()
             .filter(|tip| tip.link.hash() == link.hash())
@@ -119,7 +113,8 @@ impl<T: Transport> VaultLog for HubVaultLog<T> {
         Ok(self.label.clone())
     }
 
-    /// `POST /prune`: the hub stops serving this account these entries.
+    /// `POST /prune`: the hub drops these entries from its log, for
+    /// everyone. It cannot check the claim.
     async fn prune(&self, id: VaultId, links: &[Link]) -> LogResult<()> {
         for chunk in links.chunks(MAX_PRUNE_LINKS) {
             let req = PruneRequest {

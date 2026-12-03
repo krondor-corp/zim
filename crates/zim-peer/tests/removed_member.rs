@@ -330,7 +330,7 @@ async fn a_chain_offered_under_another_vaults_id_is_not_adopted() {
     let log = carol.coord().log();
     assert!(log.has(decoy.id(), theirs.link).await.unwrap().is_empty());
     assert_eq!(
-        log.tips(decoy.id(), &[]).await.unwrap(),
+        log.tips(decoy.id()).await.unwrap(),
         vec![Head::new(decoy.manifest_link().clone(), 0)]
     );
 
@@ -365,7 +365,7 @@ async fn a_hub_keeps_mallorys_fork_and_bob_still_lands_on_alices_head() {
         .expect("hub mirrors that too");
 
     // The hub holds both branches. Its highest entry is Mallory's.
-    let tips = hub.coord().log().tips(id, &[]).await.unwrap();
+    let tips = hub.coord().log().tips(id).await.unwrap();
     assert_eq!(tips, vec![forked.clone(), removal.clone()]);
 
     // -- Bob was offline for all of it and catches up from the hub

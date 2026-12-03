@@ -246,9 +246,11 @@ The gateway sorts the tips it cannot use into two kinds:
   vault, or forks from history the share never opened
   (`Rejection::Undecodable`, `Unchained`, `ForkUnreadable`). It was not built
   on anything the grant reads. The gateway ignores it.
-- **Everything else** (`Unreadable`, `AuthorNotMember`, a missing blob): the
-  tip sits on history the grant reads, and the gateway cannot validate it.
-  The vault reads as unpublished (404).
+- **Everything else** (`Unreadable`, `AuthorNotMember`): the tip sits on
+  history the grant reads and does not validate. The vault reads as
+  unpublished (404).
+
+A tip whose blobs the hub does not hold is neither used nor counted.
 
 A removal re-seeds the root lineage, so the head after a removal does not open
 with the old share. The hub cannot tell that head from junk. If it ignored

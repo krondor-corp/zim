@@ -1,24 +1,25 @@
 //! `Vault<B, L>` — the persistent vault.
 //!
-//! Wraps the [`Manifest`] (signed top-level record: id, name, shares,
-//! relays, height, root link, …), the local peer's
-//! [`PrivateKey`] (used to sign manifests and recover the peer's
-//! [`Share`](crate::fs::Share) of the vault secret), the in-memory
-//! [`Fs`] tree, and a handle to the vault [`Log`](VaultLog).
+//! Wraps the last saved [`Manifest`], the working [`Roster`] and sealed
+//! shares that the next save will carry, the local peer's
+//! [`PrivateKey`] (used to sign manifests and open the peer's share of
+//! the root ratchet), the in-memory [`Fs`] tree, and a handle to the
+//! vault [`Log`](VaultLog).
 //!
 //! Generic over the blob store and the log, with no iroh dependency
 //! and no sync orchestration — those layers live one tier up. The
 //! browser/wasm port consumes this same type via an HTTP-backed
 //! blob store and HTTP-backed log.
 //!
-//! See `docs/research/hub-revival.md` and the plan at
-//! `/Users/al/.claude/plans/purrfect-puzzling-crystal.md` for the
-//! architectural story.
+//! The manifest format and the rules for accepting someone else's
+//! manifests are specified in `docs/architecture/vaults/manifest.md`;
+//! the rules live in [`validate`].
 
 pub mod error;
 pub mod history;
 pub mod id;
 pub mod log;
+pub mod validate;
 
 #[cfg(test)]
 mod tests;
@@ -28,93 +29,93 @@ pub use history::{Access, HistoryEntry, VersionSummary};
 pub use id::VaultId;
 pub use log::{Head, VaultLog, VaultLogError};
 
-use zim_crypto::{EntryRatchet, PrivateKey, PublicKey, RatchetShare};
-use zim_did::Did;
+use zim_crypto::{EntryRatchet, KemPublicKey, PrivateKey, PublicKey, SealedShare};
 
 use crate::blobs::BlobStore;
-use crate::fs::{Fs, Manifest, Share, ShareError, ShareInfo};
+use crate::fs::{Fs, Manifest, ManifestBody, ManifestError, Member, OpenManifest, Roster};
 use crate::linked_data::Link;
 
-/// Versioned, encrypted file tree bound to a single UUID.
+/// A persistent vault: the signed manifest chain plus the in-memory
+/// [`Fs`] working copy.
 ///
-/// Cheap to clone — every field is internally Arc-backed or trivially
-/// copyable.
+/// Generic over `B: BlobStore` (where manifest + content blobs live)
+/// and `L: VaultLog` (which link is current). Cheap to clone — the
+/// inner Fs is `Arc`-shared; the manifest is plain data.
 #[derive(Clone)]
 pub struct Vault<B: BlobStore, L: VaultLog> {
-    /// Derived identity: blake3 of the genesis manifest blob. Set at
-    /// init (where genesis is written) or supplied at open (where the
-    /// caller looked it up in a log whose entries were verified at
-    /// append time).
     id: VaultId,
+    /// This peer's local name for the vault. Never leaves the peer.
+    label: String,
+    /// The last saved (or loaded) manifest.
     manifest: Manifest,
-    /// Link of the currently persisted manifest blob. Updated on
-    /// every successful [`Self::save`].
     manifest_link: Link,
+    /// Who wrote `manifest`.
+    author: PublicKey,
+    /// The roster the NEXT save will seal. Equals the loaded
+    /// manifest's roster until a membership change.
+    roster: Roster,
+    /// The shares the NEXT save will carry.
+    shares: Vec<SealedShare>,
     private_key: PrivateKey,
-    /// The root's key schedule at the current head. Advanced once per
-    /// `save`; `root_ratchet.key()` is the root dir + ops-log key. Seeded
-    /// at init, recovered from our share at open, re-seeded on revocation.
+    /// The live root ratchet. Its key encrypts the root dir, the ops
+    /// log and the roster; a save advances it first. Tracks the
+    /// manifest's height (shares only need re-sealing on a re-seed).
     root_ratchet: EntryRatchet,
     fs: Fs<B>,
     log: L,
 }
 
-/// A [`Vault`]'s manifest header and shareholders, as a front end shows
-/// them (see [`Vault::info`]). Plaintext only: no key material.
+/// What a front end needs to know about an open vault: its identity
+/// and who is on it. Members and sync peers come from the decrypted
+/// roster — only a member can produce one of these.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VaultInfo {
     pub id: VaultId,
+    /// This peer's local label for the vault.
     pub name: String,
     pub height: u64,
-    /// The manifest this view was read from.
+    /// Link of the manifest this handle is at.
     pub manifest: Link,
-    /// The key that signed that manifest.
+    /// Who wrote the current manifest.
     pub author: PublicKey,
-    pub shares: Vec<ShareInfo>,
+    /// Everyone who can read and write.
+    pub members: Vec<PublicKey>,
+    /// Peers that hold the vault without being members (hubs, mirrors).
+    pub sync: Vec<PublicKey>,
+}
+
+/// The label a vault gets when it arrives without one (by sync).
+pub fn default_label(id: VaultId) -> String {
+    format!("vault-{}", &id.to_string()[..8])
 }
 
 impl<B: BlobStore, L: VaultLog> Vault<B, L> {
     // -- Constructors --
 
-    /// Bootstrap a brand-new vault at genesis, shared with `owner`
-    /// only. Sugar for [`Self::init_with_shares`] with no extra keys.
+    /// Mint a fresh vault owned by `owner`, with the local label `label`.
+    ///
+    /// Generates the root ratchet, mints an empty root dir blob, builds
+    /// + signs + persists the genesis manifest, and appends the genesis
+    /// entry to the log. The vault id is the hash of the genesis
+    /// manifest blob.
     pub async fn init(
-        name: String,
+        label: String,
         owner: &PrivateKey,
         blobs: B,
         log: L,
     ) -> Result<Self, VaultError<L::Error>> {
-        Self::init_with_shares(name, owner, None, &[], blobs, log).await
+        Self::init_with(label, owner, &[], &[], blobs, log).await
     }
 
-    /// Bootstrap a brand-new vault at genesis, sealing the vault secret
-    /// to `owner` **and** every key in `shares` — so the owner's other
-    /// devices are shareholders from the very first manifest.
-    ///
-    /// This keeps a freshly-shared vault a single genesis head (height
-    /// 0) rather than a genesis followed by an immediate height-1
-    /// `save`. That matters against a hub: the hub accepts a genesis
-    /// unconditionally but verifies chain continuity on every *advance*,
-    /// so folding the shares into genesis avoids a spurious conflict.
-    ///
-    /// `owner_via` sets the genesis owner share's reachability: `None`
-    /// means the owner is dialed directly (a daemon), `Some(host)` means
-    /// the owner is reached *via* `host` (a browser key, reachable only
-    /// through its hub). Without this a peer advancing the vault would
-    /// try to dial a browser owner directly and fail — the announce must
-    /// target the hub, which mirrors the new head for the browser to read.
-    ///
-    /// Each entry in `shares` carries its own reachability the same way:
-    /// `(key, None)` for a directly dialed device, `(key, Some(host))` for
-    /// one reached through its hub.
-    ///
-    /// The vault's [`VaultId`] is *derived* — the blake3 hash of the
-    /// genesis blob just written. Read it back via [`Self::id`].
-    pub async fn init_with_shares(
-        name: String,
+    /// [`init`](Self::init), plus `members` sealed in and `sync` peers
+    /// listed from genesis — so the vault is a single height-0 head
+    /// instead of a genesis followed by an immediate membership save.
+    /// The owner is always a member; listing it again is harmless.
+    pub async fn init_with(
+        label: String,
         owner: &PrivateKey,
-        owner_via: Option<Did>,
-        shares: &[(PublicKey, Option<Did>)],
+        members: &[Member],
+        sync: &[PublicKey],
         blobs: B,
         log: L,
     ) -> Result<Self, VaultError<L::Error>> {
@@ -123,50 +124,45 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
 
         let (fs, root_link) = Fs::init_tree(owner_pubkey, &root_ratchet, blobs).await?;
 
-        // Owner share + genesis manifest, then seal the same root state
-        // to each additional device so they're shareholders from genesis.
-        let owner_share =
-            RatchetShare::new(&root_ratchet, &owner_pubkey, 0).map_err(ShareError::from)?;
-        let mut manifest = Manifest::new(name.clone(), owner, owner_share, root_link.clone(), 0)?;
-        // Re-stamp the owner share's `via` when the owner is a hosted
-        // (browser) key. `Manifest::new` seals it with `via = None`
-        // (direct dial); a browser owner must carry `via = Some(hub)`.
-        if owner_via.is_some() {
-            manifest.add_share(
-                owner_pubkey,
-                Share::seal(&root_ratchet, &owner_pubkey, 0, owner_via)?,
+        let mut body = ManifestBody::genesis(root_link);
+        let mut roster = Roster::new();
+        roster.add_member(owner_pubkey, owner.kem().public());
+        for member in members {
+            roster.add_member(member.sign_id, member.kem_pk.clone());
+        }
+        for node in sync {
+            roster.add_sync(*node);
+        }
+        for member in roster.members() {
+            body.shares.push(
+                SealedShare::seal(&root_ratchet, 0, &member.kem_pk, &body.nonce)
+                    .map_err(ManifestError::from)?,
             );
         }
-        for (pk, via) in shares {
-            if *pk == owner_pubkey {
-                continue;
-            }
-            manifest.add_share(*pk, Share::seal(&root_ratchet, pk, 0, via.clone())?);
-        }
-
         // Snapshot the metadata pack so the genesis manifest is
         // self-contained — every dir body the root references is
-        // embedded. Without this the persisted manifest blob holds an
-        // empty `metadata` field and any subsequent `Vault::open`
-        // can't find the root dir body. Re-sign after the mutation
-        // since `metadata` + `shares` are part of the signable bytes.
-        manifest.set_metadata(fs.blobs().snapshot_metadata());
-        manifest.sign(owner)?;
+        // embedded.
+        body.metadata = fs.blobs().snapshot_metadata();
 
-        // Put the manifest blob through the inner store of the Fs's
-        // ContentStore — manifests are signed, not encrypted, so they
-        // skip the metadata-encryption tier.
+        let manifest = Manifest::seal(body, &roster, 0, &root_ratchet, owner)?;
+        // Manifests go through the inner store of the Fs's ContentStore:
+        // they are their own format, not a metadata-pack entry.
         let manifest_link = fs.blobs().inner().put_cbor(&manifest).await?;
 
         // Identity is the genesis blob's hash — derived, not chosen.
         let id = VaultId::from_genesis_link(&manifest_link);
 
-        log.append(id, name, manifest_link.clone(), None, 0).await?;
+        log.append(id, label.clone(), manifest_link.clone(), None, 0)
+            .await?;
 
         Ok(Self {
             id,
+            label,
+            shares: manifest.shares().to_vec(),
             manifest,
             manifest_link,
+            author: owner_pubkey,
+            roster,
             private_key: owner.clone(),
             fs,
             root_ratchet,
@@ -174,16 +170,14 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         })
     }
 
-    /// Open an existing vault at its current head.
+    /// Open an existing vault at the log's current head.
     ///
-    /// Walks the log to find the head link, fetches the manifest,
-    /// locates the local peer's share, recovers the vault secret,
-    /// and materialises the tree.
-    ///
-    /// Errors with [`VaultError::Share(ShareError::NotFound)`] when
-    /// the local peer isn't a shareholder. Relays don't construct a
-    /// `Vault` — they operate on [`BlobStore`] + [`VaultLog`]
-    /// directly.
+    /// Reads the head link from `log`, fetches the manifest blob from
+    /// `blobs`, opens it with `secret_key` (trial-decrypting the
+    /// shares), then loads the Fs. Fails with
+    /// `VaultError::Manifest(ManifestError::NotAMember)` when no share
+    /// opens — which is how a relay (hub) learns it holds the vault
+    /// without being a member.
     pub async fn open(
         id: VaultId,
         blobs: B,
@@ -194,20 +188,13 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         Self::open_with_head(id, head.link, blobs, log, secret_key).await
     }
 
-    /// Open the vault as it was at `height` — the canonical head the
-    /// log holds there.
+    /// Open the vault as it was at `height`: a read-only view of the
+    /// tree that version's manifest pointed at. Fails when the log has
+    /// no entry at `height`, or when the caller's share was sealed
+    /// after it (history before a grant stays unreadable).
     ///
-    /// Every manifest pins its whole tree, so a historical head fully
-    /// reconstructs that version. Decryption uses the share sealed into
-    /// *that* manifest: a key granted later has no share in earlier
-    /// versions and gets [`ShareError::NotFound`] — a grant is "from this
-    /// version onward" by construction. History before a revocation stays
-    /// readable to the remaining holders, whose old shares travel with
-    /// the old manifests.
-    ///
-    /// The handle is a normal `Vault`; callers that only browse history
-    /// must not `save` it (it would chain off a stale head). Restoring is
-    /// a read here plus a write on the live handle.
+    /// Do not write through the returned handle — a save would fork the
+    /// chain from an old height.
     pub async fn open_at(
         id: VaultId,
         height: u64,
@@ -219,14 +206,10 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         Self::open_with_head(id, head.link, blobs, log, secret_key).await
     }
 
-    /// Open a vault from a known head link, bypassing the log
-    /// lookup.
-    ///
-    /// Used when the head was learned out-of-band — e.g. the browser
-    /// fetched it from a hub's `/api/v0/vaults/{id}/head` and there's no
-    /// local log to query, or a remote peer pushed it in a
-    /// `ShareOffered` wire message before the local log has any
-    /// entries.
+    /// Open a vault whose head link is already known. Used by the
+    /// sync-bootstrap path: a peer just learned `head_link` and has
+    /// downloaded the manifest blob, but the log hasn't been populated
+    /// yet. The caller appends afterward.
     pub async fn open_with_head(
         id: VaultId,
         head_link: Link,
@@ -235,79 +218,61 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         secret_key: &PrivateKey,
     ) -> Result<Self, VaultError<L::Error>> {
         let manifest: Manifest = blobs.get_cbor(&head_link).await?;
-        let root_ratchet = manifest.root_ratchet_for(secret_key)?;
-        Self::load(
-            id,
-            manifest,
-            head_link,
-            root_ratchet,
-            blobs,
-            log,
-            secret_key,
-        )
-        .await
+        let open = manifest.open(secret_key)?;
+        Self::load(id, manifest, open, head_link, blobs, log, secret_key).await
     }
 
-    /// Open the vault at its current head through a share that is *not*
-    /// on the manifest — one the holder keeps for itself.
-    ///
-    /// The hub's public mirror reads this way: a publisher seals the root
-    /// state to the hub's key ([`Self::detached_share`]) and hands it
-    /// over, so the hub can derive every later root key without ever
-    /// joining the share set. Not being a shareholder, it can't author a
-    /// version anyone accepts. A revocation re-seeds the root lineage and
-    /// the share stops opening anything newer (a decrypt error here).
+    /// Open an existing vault with a share held *outside* its manifest
+    /// (a detached share, see [`Self::detached_share`]). The share must
+    /// be sealed to `secret_key`'s KEM key; the holder is not a member
+    /// and must not write through the handle.
     pub async fn open_with_share(
         id: VaultId,
+        head_link: Link,
         blobs: B,
         log: L,
         secret_key: &PrivateKey,
-        share: &Share,
+        share: &SealedShare,
     ) -> Result<Self, VaultError<L::Error>> {
-        let head = log.head(id, None).await?;
-        let manifest: Manifest = blobs.get_cbor(&head.link).await?;
-        let root_ratchet = share.root_ratchet_at(secret_key, manifest.height())?;
-        Self::load(
-            id,
-            manifest,
-            head.link,
-            root_ratchet,
-            blobs,
-            log,
-            secret_key,
-        )
-        .await
+        let manifest: Manifest = blobs.get_cbor(&head_link).await?;
+        let open = manifest.open_with_share(share, &secret_key.kem())?;
+        Self::load(id, manifest, open, head_link, blobs, log, secret_key).await
     }
 
-    /// Materialise the tree of `manifest` under `root_ratchet`.
+    /// Shared tail of the open paths: load the working tree for an
+    /// opened manifest and assemble the handle.
     async fn load(
         id: VaultId,
         manifest: Manifest,
+        open: OpenManifest,
         head_link: Link,
-        root_ratchet: EntryRatchet,
         blobs: B,
         log: L,
         secret_key: &PrivateKey,
     ) -> Result<Self, VaultError<L::Error>> {
-        let owner_pubkey = secret_key.public();
         let fs = Fs::load_tree(
             manifest.root(),
-            root_ratchet.clone(),
+            open.root_ratchet.clone(),
             manifest.metadata().clone(),
             manifest.file_pins(),
-            manifest.ops_clock(),
-            owner_pubkey,
+            open.ops_clock,
+            secret_key.public(),
             blobs,
         )
         .await?;
+        let label = log.label(id).await?.unwrap_or_else(|| default_label(id));
 
         Ok(Self {
             id,
+            label,
+            shares: manifest.shares().to_vec(),
             manifest,
             manifest_link: head_link,
+            author: open.author,
+            roster: open.roster,
             private_key: secret_key.clone(),
             fs,
-            root_ratchet,
+            root_ratchet: open.root_ratchet,
             log,
         })
     }
@@ -318,55 +283,56 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         self.id
     }
 
-    /// Local peer's private key. Used internally for signing manifests
-    /// and recovering this peer's [`Share`] of the vault secret. Made
-    /// public so external sync orchestration in `zim-peer` can drive
-    /// cross-vault merges (decrypt incoming ops-log blobs) without
-    /// re-reading the on-disk identity file.
     pub fn private_key(&self) -> &PrivateKey {
         &self.private_key
     }
 
-    pub fn name(&self) -> &str {
-        self.manifest.name()
+    /// This peer's local label for the vault.
+    pub fn label(&self) -> &str {
+        &self.label
     }
 
     pub fn height(&self) -> u64 {
         self.manifest.height()
     }
 
+    /// The last saved (or loaded) manifest — the sealed, on-the-wire
+    /// value. Members and sync peers are in [`Self::roster`].
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
     }
 
-    /// The open manifest's header and shareholders.
+    /// The working roster: the loaded manifest's, plus any membership
+    /// changes not yet saved.
+    pub fn roster(&self) -> &Roster {
+        &self.roster
+    }
+
+    /// Who wrote the manifest this handle is at.
+    pub fn author(&self) -> &PublicKey {
+        &self.author
+    }
+
+    /// The vault as a front end shows it: identity, position and who is
+    /// on it. Every listing reads this instead of picking fields off
+    /// the manifest.
     pub fn info(&self) -> VaultInfo {
-        let manifest = &self.manifest;
         VaultInfo {
             id: self.id,
-            name: manifest.name().to_string(),
-            height: manifest.height(),
+            name: self.label.clone(),
+            height: self.manifest.height(),
             manifest: self.manifest_link.clone(),
-            author: *manifest.author(),
-            shares: manifest
-                .shares()
-                .iter()
-                .map(|(key, share)| ShareInfo {
-                    key: *key,
-                    identity: share.identity().clone(),
-                    via: share.via().cloned(),
-                })
-                .collect(),
+            author: self.author,
+            members: self.roster.member_ids().copied().collect(),
+            sync: self.roster.sync().copied().collect(),
         }
     }
 
-    /// The link of the currently persisted manifest blob.
+    /// Content-addressed link to the current manifest blob.
     pub fn manifest_link(&self) -> &Link {
         &self.manifest_link
     }
 
-    /// Non-Optional FS accessor — by construction every `Vault` has
-    /// a loaded, decrypted working copy.
     pub fn fs(&self) -> &Fs<B> {
         &self.fs
     }
@@ -375,32 +341,31 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         &self.log
     }
 
+    /// Borrow the underlying blob store (the inner store of the Fs's
+    /// `ContentStore`).
     pub fn blobs(&self) -> &B {
         self.fs.blobs().inner()
     }
 
-    /// Current canonical head + height from the log.
+    /// Canonical head — the link + height the log is currently at for
+    /// this vault.
     pub async fn head(&self) -> Result<Head, VaultLogError<L::Error>> {
         self.log.head(self.id(), None).await
     }
 
-    /// Whether the log knows this vault at all.
     pub async fn exists(&self) -> Result<bool, VaultLogError<L::Error>> {
         self.log.exists(self.id()).await
     }
 
     // -- Save --
 
-    /// Persist a new version of the vault.
+    /// Persist the current Fs state + working roster as a new manifest,
+    /// append it to the log, and return the new link.
     ///
-    /// Advances the root ratchet, asks the tree to encrypt itself under
-    /// the new root key ([`Fs::save_tree`]), signs the manifest with
-    /// `private_key`, writes the manifest blob, and appends the new
-    /// entry to the log.
-    ///
-    /// Shares are untouched: each holds the root ratchet *state* and
-    /// derives this version's key itself. Shares change only on
-    /// membership changes ([`Self::add_share`], [`Self::remove_share`]).
+    /// Shares are untouched by a save: the root ratchet advances and
+    /// every member re-derives the new key from the state already
+    /// sealed to them (`inc_by(height − sealed_at)`). Only a revocation
+    /// re-seeds the lineage and re-seals.
     pub async fn save(&mut self) -> Result<Link, VaultError<L::Error>> {
         self.root_ratchet = self.root_ratchet.advanced();
         let previous_link = self.manifest_link.clone();
@@ -412,46 +377,56 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
             .save_tree(prior_root_hash, &self.root_ratchet)
             .await?;
 
-        self.manifest.set_previous(previous_link.clone());
-        self.manifest.set_root(tree.root_link.clone());
-        self.manifest.set_height(new_height);
-        self.manifest.set_metadata(tree.metadata);
-        self.manifest.set_ops(tree.ops_log_link);
-        self.manifest.set_ops_clock(tree.ops_clock);
-
         // Pins: tree-level pins + the previous manifest link.
         let mut pins = tree.pins;
         pins.insert(previous_link.hash());
-        self.manifest.set_pins(pins);
 
-        self.manifest.sign(&self.private_key)?;
-        let new_link = self.fs.blobs().inner().put_cbor(&self.manifest).await?;
+        let body = ManifestBody {
+            version: self.manifest.version(),
+            nonce: *self.manifest.nonce(),
+            height: new_height,
+            previous: previous_link.clone(),
+            root: tree.root_link.clone(),
+            ops: tree.ops_log_link,
+            pins,
+            metadata: tree.metadata,
+            shares: self.shares.clone(),
+        };
+        let manifest = Manifest::seal(
+            body,
+            &self.roster,
+            tree.ops_clock,
+            &self.root_ratchet,
+            &self.private_key,
+        )?;
+        let new_link = self.fs.blobs().inner().put_cbor(&manifest).await?;
 
         self.log
             .append(
                 self.id(),
-                self.manifest.name().to_string(),
+                self.label.clone(),
                 new_link.clone(),
                 Some(previous_link),
                 new_height,
             )
             .await?;
 
+        self.shares = manifest.shares().to_vec();
+        self.manifest = manifest;
+        self.author = self.private_key.public();
         self.manifest_link = new_link.clone();
         Ok(new_link)
     }
 
-    /// Fast-forward this handle to the log's current head.
+    /// Bring this handle up to date with the log's canonical head,
+    /// which another writer (a sync pull, an HTTP request) may have
+    /// advanced. Reloads the manifest and the working tree in place
+    /// and returns whether anything changed.
     ///
-    /// A long-lived open vault (a browser tab, a mount) goes stale when
-    /// another device advances the head — its next [`Self::save`] would
-    /// chain off the old head and be rejected (the hub answers 409).
-    /// `refresh` re-checks the log and, when the head moved,
-    /// re-materialises the tree at it. Returns `true` when the vault
-    /// changed, `false` when it was already current.
-    ///
-    /// Staged, unsaved mutations are discarded on a refresh that
-    /// changes the vault — save first, or replay them after.
+    /// Pending unsaved ops and unsaved membership changes are dropped —
+    /// call this only on a clean handle. This is what lets a long-lived
+    /// handle (a FUSE mount) follow the log instead of forking from a
+    /// stale height on its next save.
     pub async fn refresh(&mut self) -> Result<bool, VaultError<L::Error>> {
         let head = self.log.head(self.id, None).await?;
         // Compare by hash: a log may hand back the link under a different
@@ -459,120 +434,91 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         if head.link.hash() == self.manifest_link.hash() {
             return Ok(false);
         }
-
         let blobs = self.fs.blobs().inner().clone();
-        let manifest: Manifest = blobs.get_cbor(&head.link).await?;
-
-        let owner_pubkey = self.private_key.public();
-        let root_ratchet = manifest.root_ratchet_for(&self.private_key)?;
-        self.root_ratchet = root_ratchet.clone();
-
-        self.fs = Fs::load_tree(
-            manifest.root(),
-            root_ratchet.clone(),
-            manifest.metadata().clone(),
-            manifest.file_pins(),
-            manifest.ops_clock(),
-            owner_pubkey,
+        *self = Self::open_with_head(
+            self.id,
+            head.link,
             blobs,
+            self.log.clone(),
+            &self.private_key,
         )
         .await?;
-        self.manifest = manifest;
-        self.manifest_link = head.link;
         Ok(true)
     }
 
-    // -- Manifest mutations --
+    // -- Membership --
 
-    /// Grant `pubkey` direct access to this vault (dialed as an iroh
-    /// peer). Persisted on the next [`Self::save`].
+    /// Add a member: seal the live root state to their key and list
+    /// them in the roster. The caller has verified `kem_pk` belongs to
+    /// `sign_id` (a `SignedKemKey` check). Re-adding a member is a
+    /// no-op unless their key changed. Not persisted until
+    /// [`save`](Self::save).
     #[allow(clippy::result_large_err)]
-    pub fn add_share(&mut self, pubkey: PublicKey) -> Result<(), VaultError<L::Error>> {
-        self.add_share_via(pubkey, None)
-    }
-
-    /// Grant `client` access, reached through `via` (the always-on host
-    /// for a hosted client such as a browser) or directly when `via` is
-    /// `None`. Seals the live root state — this version's — to `client`,
-    /// so they read from here onward and nothing earlier. The host never
-    /// holds it. Persisted on the next [`Self::save`].
-    #[allow(clippy::result_large_err)]
-    pub fn add_share_via(
-        &mut self,
-        client: PublicKey,
-        via: Option<Did>,
-    ) -> Result<(), VaultError<L::Error>> {
-        let share = Share::seal(&self.root_ratchet, &client, self.manifest.height(), via)?;
-        self.manifest.add_share(client, share);
+    pub fn add_member(&mut self, member: Member) -> Result<(), VaultError<L::Error>> {
+        if self.roster.kem_pk(&member.sign_id) == Some(&member.kem_pk) {
+            return Ok(());
+        }
+        self.shares.push(self.seal_share(&member.kem_pk)?);
+        self.roster.add_member(member.sign_id, member.kem_pk);
         Ok(())
     }
 
-    /// Seal this version's root state to `recipient` *without* adding
-    /// it to the manifest: a read capability from here onward that
-    /// confers no authority over the share set. Opened with
-    /// [`Self::open_with_share`].
+    /// Remove a member. Their sealed state could derive every later
+    /// root key, so the lineage is re-seeded and re-sealed to everyone
+    /// remaining, from the KEM keys in the roster. Returns whether
+    /// `sign_id` was a member. Removing yourself is allowed (you write
+    /// the manifest that drops you). Not persisted until `save`.
     #[allow(clippy::result_large_err)]
-    pub fn detached_share(&self, recipient: &PublicKey) -> Result<Share, VaultError<L::Error>> {
-        Ok(Share::seal(
-            &self.root_ratchet,
-            recipient,
-            self.manifest.height(),
-            None,
-        )?)
-    }
-
-    /// A revoked holder has the root ratchet state and could derive every
-    /// later key, so revocation starts a fresh root lineage and re-seals
-    /// it to everyone still here. The next `save` encrypts under it.
-    /// Versions before the revocation stay readable through their own
-    /// manifests' shares.
-    #[allow(clippy::result_large_err)]
-    fn reseed_root_lineage(&mut self) -> Result<(), VaultError<L::Error>> {
+    pub fn remove_member(&mut self, sign_id: &PublicKey) -> Result<bool, VaultError<L::Error>> {
+        if !self.roster.remove_member(sign_id) {
+            return Ok(false);
+        }
         self.root_ratchet = EntryRatchet::seed();
-        let height = self.manifest.height();
-        self.manifest
-            .shares_mut()
-            .reseal_all(&self.root_ratchet, height)?;
-        Ok(())
+        self.shares = self
+            .roster
+            .members()
+            .map(|member| self.seal_share(&member.kem_pk))
+            .collect::<Result<_, _>>()?;
+        Ok(true)
     }
 
-    /// Grant access from a resolved [`zim_did::Reach`] — the unit
-    /// [`zim_did::resolve_reaches`] returns. Seals to `reach.client`,
-    /// reached via `reach.via` (the host). One call per device when a
-    /// `did:web` expands to several.
-    #[allow(clippy::result_large_err)]
-    pub fn add_reach(&mut self, reach: zim_did::Reach) -> Result<(), VaultError<L::Error>> {
-        let via = reach.via.map(|(_, host_key)| Did::from_key(&host_key));
-        self.add_share_via(reach.client, via)
+    /// List `node_id` as a sync peer: it will be pushed every new head
+    /// and may be pulled from. It gets no share. Returns whether it is
+    /// new. Not persisted until `save`.
+    pub fn add_sync(&mut self, node_id: PublicKey) -> bool {
+        self.roster.add_sync(node_id)
     }
 
-    /// Revoke `pubkey`'s share. Errors when the local peer isn't
-    /// itself a shareholder (only members can edit the share list).
-    #[allow(clippy::result_large_err)]
-    pub fn remove_share(&mut self, pubkey: PublicKey) -> Result<(), VaultError<L::Error>> {
-        let our_key = self.private_key.public();
-        if self.manifest.get_share(&our_key).is_none() {
-            return Err(ShareError::NotFound.into());
-        }
-        if self.manifest.shares_mut().remove(&pubkey).is_none() {
-            return Err(ShareError::NotFound.into());
-        }
-        self.reseed_root_lineage()
+    /// Stop syncing through `node_id`. It keeps whatever ciphertext it
+    /// already holds. Returns whether it was listed.
+    pub fn remove_sync(&mut self, node_id: &PublicKey) -> bool {
+        self.roster.remove_sync(node_id)
     }
 
-    /// Revoke a hosted client's share (the relay recipient). Errors when
-    /// the local peer isn't itself a shareholder.
+    /// Seal a share to `recipient` **without** adding it to the vault:
+    /// the share is returned for out-of-band storage and never appears
+    /// in the manifest or the roster. The recipient can open every
+    /// version from the current one onward, until the next revocation
+    /// re-seeds the root lineage.
     #[allow(clippy::result_large_err)]
-    pub fn remove_relay(&mut self, recipient: PublicKey) -> Result<bool, VaultError<L::Error>> {
-        let our_key = self.private_key.public();
-        if self.manifest.get_share(&our_key).is_none() {
-            return Err(ShareError::NotFound.into());
-        }
-        let removed = self.manifest.shares_mut().remove(&recipient).is_some();
-        if removed {
-            self.reseed_root_lineage()?;
-        }
-        Ok(removed)
+    pub fn detached_share(
+        &self,
+        recipient: &KemPublicKey,
+    ) -> Result<SealedShare, VaultError<L::Error>> {
+        self.seal_share(recipient)
+    }
+
+    /// The live root state sealed to `recipient` at the current height,
+    /// under this vault's nonce.
+    #[allow(clippy::result_large_err)]
+    fn seal_share(&self, recipient: &KemPublicKey) -> Result<SealedShare, VaultError<L::Error>> {
+        Ok(SealedShare::seal(
+            &self.root_ratchet,
+            self.manifest.height(),
+            recipient,
+            self.manifest.nonce(),
+        )
+        .map_err(ManifestError::from)?)
     }
 
     // -- History --

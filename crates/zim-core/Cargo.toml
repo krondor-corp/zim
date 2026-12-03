@@ -15,9 +15,6 @@ path = "src/lib.rs"
 
 [dependencies]
 zim-crypto = { path = "../zim-crypto", version = "0.1.1" }
-# `Did` in shares/entries. zim-did is pure (types + codec + resolver
-# trait); the HTTP resolver lives in zim-api.
-zim-did = { path = "../zim-did", version = "0.1.1" }
 futures = { workspace = true }
 
 # Core (always present)

@@ -15,7 +15,6 @@ use super::crdt::{OpKind, OpsLog};
 use super::entry::{Dir, Entry};
 use super::manifest::ManifestError;
 use super::pins::Pins;
-use super::share::ShareError;
 
 /// The mutable state inside an [`Fs`]: the decrypted root [`Dir`], the
 /// pending [`OpsLog`], the pin set, and the local peer's public key.
@@ -171,7 +170,7 @@ pub enum FsError {
     #[error("cannot mutate {0}: {1}")]
     CannotMutate(AbsPath, String),
     /// A failure from a layer beneath fs: [`BlobError`], [`SecretError`],
-    /// [`CodecError`], [`ManifestError`], [`ShareError`], or a
+    /// [`CodecError`], [`ManifestError`], or a
     /// bucket-log backend error. The original error is preserved
     /// inside the [`anyhow::Error`] and walkable via
     /// [`std::error::Error::source`].
@@ -198,7 +197,6 @@ impl_backing_from!(
     CodecError,
     ManifestError,
     ContentError,
-    ShareError,
 );
 
 impl FsError {
@@ -315,8 +313,7 @@ impl<B: BlobStore> Fs<B> {
     /// body. The caller (typically
     /// [`Vault::init`](crate::vault::Vault)) takes the root link and
     /// uses it to mint the genesis manifest; the same secret is the
-    /// one whose [`Share`](crate::fs::Share) the manifest will encrypt
-    /// to the owner.
+    /// one the manifest seals to the owner.
     ///
     /// Tree-only — no manifest, no log, no signing. The vault layer
     /// handles all of that.
@@ -345,7 +342,7 @@ impl<B: BlobStore> Fs<B> {
     ///
     /// The caller (`Vault::open` / `Vault::open_with_head`) has
     /// already fetched the manifest, recovered the vault secret from
-    /// its own `Share`, and pulled out the values this method needs:
+    /// its own share, and pulled out the values this method needs:
     /// the metadata pack, the live pin set, the persisted Lamport
     /// clock, and the owner's pubkey.
     ///

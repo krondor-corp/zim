@@ -11,10 +11,9 @@ use std::sync::{Arc, Mutex as StdMutex};
 use async_trait::async_trait;
 use bytes::Bytes;
 use zim_crypto::PrivateKey;
-use zim_did::Did;
 
 use crate::blobs::{BlobError, BlobStore};
-use crate::fs::{AbsPath, ShareError};
+use crate::fs::{AbsPath, ManifestError, Member};
 use crate::linked_data::{Hash, Link};
 
 use super::log::{VaultLog, VaultLogError};
@@ -23,7 +22,7 @@ use super::{Vault, VaultError, VaultId};
 // -- in-memory test fixtures --
 
 #[derive(Clone, Default)]
-struct MemBlobs(Arc<StdMutex<HashMap<Hash, Vec<u8>>>>);
+pub(super) struct MemBlobs(Arc<StdMutex<HashMap<Hash, Vec<u8>>>>);
 
 #[async_trait]
 impl BlobStore for MemBlobs {
@@ -60,7 +59,7 @@ impl BlobStore for MemBlobs {
 
 #[derive(Debug, thiserror::Error)]
 #[error("mem log error")]
-struct MemLogError;
+pub(super) struct MemLogError;
 
 #[derive(Debug, Clone)]
 struct MemEntry {
@@ -69,8 +68,18 @@ struct MemEntry {
 }
 
 #[derive(Debug, Clone, Default)]
-struct MemLog {
+pub(super) struct MemLog {
     inner: Arc<StdMutex<HashMap<VaultId, Vec<MemEntry>>>>,
+    labels: Arc<StdMutex<HashMap<VaultId, String>>>,
+}
+
+/// A roster entry for `key`, as a sharer builds it from a verified
+/// key agreement key.
+pub(super) fn member(key: &PrivateKey) -> Member {
+    Member {
+        sign_id: key.public(),
+        kem_pk: key.kem().public(),
+    }
 }
 
 #[async_trait]
@@ -104,11 +113,12 @@ impl VaultLog for MemLog {
     async fn append(
         &self,
         id: VaultId,
-        _name: String,
+        name: String,
         current: Link,
         _previous: Option<Link>,
         height: u64,
     ) -> Result<(), VaultLogError<Self::Error>> {
+        self.labels.lock().unwrap().entry(id).or_insert(name);
         let mut inner = self.inner.lock().unwrap();
         let entries = inner.entry(id).or_default();
         if entries
@@ -148,6 +158,26 @@ impl VaultLog for MemLog {
 
     async fn list_vaults(&self) -> Result<Vec<VaultId>, VaultLogError<Self::Error>> {
         Ok(self.inner.lock().unwrap().keys().copied().collect())
+    }
+
+    async fn prune(&self, id: VaultId, links: &[Link]) -> Result<(), VaultLogError<Self::Error>> {
+        if let Some(entries) = self.inner.lock().unwrap().get_mut(&id) {
+            entries.retain(|e| !links.contains(&e.current));
+        }
+        Ok(())
+    }
+
+    async fn label(&self, id: VaultId) -> Result<Option<String>, VaultLogError<Self::Error>> {
+        Ok(self.labels.lock().unwrap().get(&id).cloned())
+    }
+
+    async fn set_label(
+        &self,
+        id: VaultId,
+        label: String,
+    ) -> Result<(), VaultLogError<Self::Error>> {
+        self.labels.lock().unwrap().insert(id, label);
+        Ok(())
     }
 }
 
@@ -272,47 +302,90 @@ async fn vault_id_is_genesis_blob_hash() {
 }
 
 #[tokio::test]
-async fn genesis_seals_to_every_device_with_its_own_reach() {
+async fn genesis_seals_to_every_device_and_lists_the_hub_for_sync() {
     let blobs = MemBlobs::default();
     let log = MemLog::default();
     let alice_daemon = PrivateKey::generate();
     let alice_laptop = PrivateKey::generate();
     let alice_browser = PrivateKey::generate();
-    let hub = Did::from_key(&PrivateKey::generate().public());
+    let hub = PrivateKey::generate();
 
-    // Alice's daemon creates a vault for her whole account: the laptop is
-    // dialed directly, the browser is reached through the hub.
-    let vault = Vault::init_with_shares(
+    // Alice's daemon creates a vault for her whole account, mirrored
+    // on her hub.
+    let vault = Vault::init_with(
         "notes".to_string(),
         &alice_daemon,
-        None,
-        &[
-            (alice_laptop.public(), None),
-            (alice_browser.public(), Some(hub.clone())),
-        ],
+        &[member(&alice_laptop), member(&alice_browser)],
+        &[hub.public()],
         blobs.clone(),
         log.clone(),
     )
     .await
     .expect("init");
 
-    // Still a single genesis head — nothing for a hub to verify.
+    // Still a single genesis head, with one share per device and
+    // none for the hub.
     assert_eq!(vault.manifest().height(), 0);
+    assert_eq!(vault.manifest().shares().len(), 3);
+    let info = vault.info();
+    assert_eq!(info.members.len(), 3);
+    assert_eq!(info.sync, vec![hub.public()]);
+    assert_eq!(info.name, "notes");
 
-    // Each device's share keeps the route it was sealed with.
-    let shares = vault.manifest().shares();
-    let laptop = shares.get(&alice_laptop.public()).expect("laptop share");
-    assert_eq!(laptop.via(), None);
-    let browser = shares.get(&alice_browser.public()).expect("browser share");
-    assert_eq!(browser.via(), Some(&hub));
-
-    // And both devices can open it from genesis.
+    // Every device can open it from genesis; the hub cannot.
     let id = vault.id();
     for device in [&alice_laptop, &alice_browser] {
-        Vault::open(id, blobs.clone(), log.clone(), device)
+        let opened = Vault::open(id, blobs.clone(), log.clone(), device)
             .await
             .expect("device opens the vault");
+        assert!(opened.roster().is_member(&alice_daemon.public()));
     }
+    let as_hub: Result<Vault<MemBlobs, MemLog>, _> = Vault::open(id, blobs, log, &hub).await;
+    assert!(matches!(
+        as_hub,
+        Err(VaultError::Manifest(ManifestError::NotAMember))
+    ));
+}
+
+#[tokio::test]
+async fn a_vault_that_arrives_without_a_label_gets_a_default_one() {
+    // Bob's log has never heard of the vault: Alice's label stays on
+    // her side, and Bob sees a placeholder until he renames it.
+    let blobs = MemBlobs::default();
+    let alice = PrivateKey::generate();
+    let bob = PrivateKey::generate();
+    let alices = Vault::init_with(
+        "tax returns".to_string(),
+        &alice,
+        &[member(&bob)],
+        &[],
+        blobs.clone(),
+        MemLog::default(),
+    )
+    .await
+    .expect("init");
+    let id = alices.id();
+
+    let bobs_log = MemLog::default();
+    let bobs = Vault::open_with_head(
+        id,
+        alices.manifest_link().clone(),
+        blobs.clone(),
+        bobs_log.clone(),
+        &bob,
+    )
+    .await
+    .expect("bob opens");
+    assert_eq!(bobs.label(), super::default_label(id));
+    assert!(bobs.label().starts_with("vault-"));
+
+    // -- Bob renames it; the label is his alone --
+    bobs_log.set_label(id, "alice's taxes".into()).await.unwrap();
+    let bobs = Vault::open_with_head(id, alices.manifest_link().clone(), blobs, bobs_log, &bob)
+        .await
+        .expect("bob reopens");
+    assert_eq!(bobs.label(), "alice's taxes");
+    assert_eq!(alices.label(), "tax returns");
 }
 
 #[tokio::test]
@@ -329,9 +402,9 @@ async fn open_errors_when_caller_has_no_share() {
 
     let result: Result<Vault<MemBlobs, MemLog>, _> = Vault::open(id, blobs, log, &bob).await;
     match result {
-        Err(VaultError::Share(ShareError::NotFound)) => {}
-        Err(other) => panic!("expected ShareError::NotFound, got {other:?}"),
-        Ok(_) => panic!("expected ShareError::NotFound, got Ok"),
+        Err(VaultError::Manifest(ManifestError::NotAMember)) => {}
+        Err(other) => panic!("expected NotAMember, got {other:?}"),
+        Ok(_) => panic!("expected NotAMember, got Ok"),
     }
 }
 
@@ -491,13 +564,8 @@ async fn saves_advance_the_root_without_reminting_shares() {
         .await
         .expect("init");
     let id = vault.id();
-    let share_at_genesis = vault
-        .manifest()
-        .get_share(&alice.public())
-        .unwrap()
-        .ratchet_share()
-        .clone();
-    assert_eq!(share_at_genesis.sealed_at(), 0);
+    let shares_at_genesis = vault.manifest().shares().to_vec();
+    assert_eq!(shares_at_genesis.len(), 1);
 
     for (i, body) in [&b"one"[..], &b"two"[..]].iter().enumerate() {
         vault
@@ -507,14 +575,9 @@ async fn saves_advance_the_root_without_reminting_shares() {
             .unwrap();
         vault.save().await.expect("save");
         assert_eq!(vault.height(), i as u64 + 1);
-        let share_now = vault
-            .manifest()
-            .get_share(&alice.public())
-            .unwrap()
-            .ratchet_share();
         assert_eq!(
-            *share_now,
-            share_at_genesis,
+            vault.manifest().shares(),
+            shares_at_genesis,
             "save {} did not re-mint",
             i + 1
         );
@@ -554,28 +617,20 @@ async fn a_newcomer_is_sealed_at_the_grant_and_reads_from_there() {
         .unwrap();
     vault.save().await.expect("save 1");
 
-    vault.add_share(bob.public()).expect("grant");
-    let sealed_at_grant = vault
-        .manifest()
-        .get_share(&bob.public())
-        .unwrap()
-        .ratchet_share()
-        .clone();
-    assert_eq!(sealed_at_grant.sealed_at(), 1, "sealed at the grant height");
-
+    vault.add_member(member(&bob)).expect("grant");
     vault.save().await.expect("save 2 publishes bob's share");
+    let shares_at_grant = vault.manifest().shares().to_vec();
+    assert_eq!(shares_at_grant.len(), 2);
+
+    vault.save().await.expect("save 3");
     assert_eq!(
-        *vault
-            .manifest()
-            .get_share(&bob.public())
-            .unwrap()
-            .ratchet_share(),
-        sealed_at_grant,
-        "the save did not touch the share"
+        vault.manifest().shares(),
+        shares_at_grant,
+        "a later save did not touch the shares"
     );
 
     let bobs = Vault::open(id, blobs, log, &bob).await.expect("bob opens");
-    assert_eq!(bobs.height(), 2);
+    assert_eq!(bobs.height(), 3);
     assert_eq!(bobs.fs().cat(&path).await.unwrap(), b"for bob");
 }
 
@@ -591,29 +646,16 @@ async fn revoking_bob_reseeds_the_root_lineage() {
         .await
         .expect("init");
     let id = vault.id();
-    vault.add_share(bob.public()).expect("grant");
+    vault.add_member(member(&bob)).expect("grant");
     vault.save().await.expect("save 1");
     Vault::open(id, blobs.clone(), log.clone(), &bob)
         .await
         .expect("bob can open while granted");
-    let alice_share_before = vault
-        .manifest()
-        .get_share(&alice.public())
-        .unwrap()
-        .ratchet_share()
-        .clone();
+    let shares_before = vault.manifest().shares().to_vec();
+    assert_eq!(shares_before.len(), 2);
 
-    vault.remove_share(bob.public()).expect("revoke");
-    // Alice is re-sealed immediately, on the new lineage, at the current
-    // height — nothing is left for the save to fill in.
-    let alice_share_after = vault
-        .manifest()
-        .get_share(&alice.public())
-        .unwrap()
-        .ratchet_share()
-        .clone();
-    assert_ne!(alice_share_after, alice_share_before);
-    assert_eq!(alice_share_after.sealed_at(), 1);
+    assert!(vault.remove_member(&bob.public()).expect("revoke"));
+    assert!(!vault.roster().is_member(&bob.public()));
     vault
         .fs()
         .add(
@@ -623,13 +665,18 @@ async fn revoking_bob_reseeds_the_root_lineage() {
         .await
         .unwrap();
     vault.save().await.expect("save 2 on the new lineage");
+    // One share is left, and it is a new one: Alice re-sealed on the
+    // new lineage.
+    let shares_after = vault.manifest().shares();
+    assert_eq!(shares_after.len(), 1);
+    assert!(!shares_before.contains(&shares_after[0]));
 
     // Bob is gone…
     let result: Result<Vault<MemBlobs, MemLog>, _> =
         Vault::open(id, blobs.clone(), log.clone(), &bob).await;
     assert!(matches!(
         result,
-        Err(VaultError::Share(ShareError::NotFound))
+        Err(VaultError::Manifest(ManifestError::NotAMember))
     ));
 
     // …and Alice reads the new version off the NEW lineage.
@@ -704,7 +751,7 @@ async fn bob_reads_history_only_from_his_grant_onward() {
         .await
         .expect("init");
     let id = vault.id();
-    vault.add_share(bob.public()).expect("grant");
+    vault.add_member(member(&bob)).expect("grant");
     vault
         .fs()
         .add(&AbsPath::new("/a.md").unwrap(), Cursor::new(b"hi bob"))
@@ -716,7 +763,7 @@ async fn bob_reads_history_only_from_his_grant_onward() {
         Vault::open_at(id, 0, blobs.clone(), log.clone(), &bob).await;
     assert!(matches!(
         before,
-        Err(VaultError::Share(ShareError::NotFound))
+        Err(VaultError::Manifest(ManifestError::NotAMember))
     ));
 
     let at_grant = Vault::open_at(id, 1, blobs, log, &bob)
@@ -746,7 +793,7 @@ async fn alice_still_reads_history_from_before_a_revocation() {
         .expect("init");
     let id = vault.id();
     let note = AbsPath::new("/old.md").unwrap();
-    vault.add_share(bob.public()).expect("grant");
+    vault.add_member(member(&bob)).expect("grant");
     vault
         .fs()
         .add(&note, Cursor::new(b"shared era"))
@@ -754,7 +801,7 @@ async fn alice_still_reads_history_from_before_a_revocation() {
         .unwrap();
     vault.save().await.expect("save 1");
 
-    vault.remove_share(bob.public()).expect("revoke");
+    vault.remove_member(&bob.public()).expect("revoke");
     vault.fs().rm(&note).await.unwrap();
     vault.save().await.expect("save 2 on the new lineage");
 
@@ -837,8 +884,11 @@ async fn a_detached_share_reads_every_later_version_without_joining_the_vault() 
         .await
         .expect("init");
     let id = vault.id();
-    let grant = vault.detached_share(&hub.public()).expect("seal to hub");
-    assert!(vault.manifest().get_share(&hub.public()).is_none());
+    let grant = vault
+        .detached_share(&hub.kem().public())
+        .expect("seal to hub");
+    assert!(!vault.manifest().shares().contains(&grant));
+    assert!(!vault.roster().is_member(&hub.public()));
 
     // Alice keeps writing after she published.
     vault
@@ -849,7 +899,8 @@ async fn a_detached_share_reads_every_later_version_without_joining_the_vault() 
     vault.save().await.expect("save 1");
 
     // The hub reads the new version through its grant…
-    let mirror = Vault::open_with_share(id, blobs.clone(), log.clone(), &hub, &grant)
+    let head = vault.manifest_link().clone();
+    let mirror = Vault::open_with_share(id, head, blobs.clone(), log.clone(), &hub, &grant)
         .await
         .expect("hub opens through its grant");
     let page = mirror
@@ -864,7 +915,7 @@ async fn a_detached_share_reads_every_later_version_without_joining_the_vault() 
         Vault::open(id, blobs.clone(), log.clone(), &hub).await;
     assert!(matches!(
         as_member,
-        Err(VaultError::Share(ShareError::NotFound))
+        Err(VaultError::Manifest(ManifestError::NotAMember))
     ));
 }
 
@@ -881,15 +932,18 @@ async fn revoking_anyone_retires_a_detached_share() {
         .await
         .expect("init");
     let id = vault.id();
-    vault.add_share(bob.public()).expect("grant bob");
+    vault.add_member(member(&bob)).expect("grant bob");
     vault.save().await.expect("save 1");
-    let grant = vault.detached_share(&hub.public()).expect("seal to hub");
+    let grant = vault
+        .detached_share(&hub.kem().public())
+        .expect("seal to hub");
 
-    vault.remove_share(bob.public()).expect("revoke bob");
+    vault.remove_member(&bob.public()).expect("revoke bob");
     vault.save().await.expect("save 2 on the new lineage");
 
+    let head = vault.manifest_link().clone();
     let result: Result<Vault<MemBlobs, MemLog>, _> =
-        Vault::open_with_share(id, blobs, log, &hub, &grant).await;
+        Vault::open_with_share(id, head, blobs, log, &hub, &grant).await;
     assert!(
         result.is_err(),
         "a re-seeded vault must not open for the hub"

@@ -31,6 +31,14 @@ Once added, the vault syncs to them automatically over the peer-to-peer
 transport — directly when you're both online, relayed through a hub when
 one of you isn't. They open it like any other vault.
 
+A vault's name is yours alone: it isn't part of the vault and isn't shared.
+A vault someone shares with you shows up as `vault-` followed by the start of
+its id. Give it a name of your own:
+
+```bash
+zim vault rename vault-1a2b3c4d notes
+```
+
 ## See and revoke access
 
 ```bash
@@ -38,9 +46,10 @@ zim vault shares list notes            # who can decrypt this vault
 zim vault shares rm notes <identity>   # revoke a share
 ```
 
-Revoking removes that identity's key going forward. Because each device
-holds its own share, you add or remove devices individually — no key
-rotation, no re-sharing with everyone else.
+Revoking locks that identity out of every later version: the vault's keys
+are replaced and handed to everyone who remains, automatically. It can't
+take back what they already read. Removing an account removes all of its
+devices.
 
 ## What a shareholder can do
 

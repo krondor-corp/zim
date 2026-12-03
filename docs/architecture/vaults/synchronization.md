@@ -35,49 +35,60 @@ group and the refusal of a classical-only dialer.
 Addresses come from an in-memory lookup fed by `Peer::introduce`, plus the
 Mainline DHT (pkarr) lookup when discovery is enabled.
 
-`HeadAdvanced` names the vault, announced head, and intended recipient. The
-recipient differs from the dial target for a hosted share: the hub receives the
-message on behalf of a browser key.
+`HeadAdvanced` names the vault and the announced head, nothing else. It does
+not say who the push is for.
 
 ## Announcement And Pull
 
-After a save, the peer announces the new head to each share's reach target.
-The receiver:
+After a save, the peer announces the new head to every roster member and sync
+peer other than itself. The receiver:
 
 1. Applies its inbound acceptance policy.
 2. Acknowledges the announcement.
 3. Enqueues a pull from the sender when accepted.
 
-A pull requests the remote head, compares local height, probes for common
-history, downloads and verifies the missing manifest chain, appends links to
-the vault log, downloads pinned blobs, merges operations for a shareholder,
-and saves a new local manifest. A relay that cannot recover a vault secret uses
-a separate log-only path.
+A pull requests the remote head and then takes one of three paths:
+
+- **First contact.** The peer has no log for the vault. It downloads the
+  chain and tries to open the head. If it opens, the peer adopts it
+  (`validate::adopt`, rule 3). If no share opens, the peer is not a member
+  and stores the chain as a relay.
+- **Member.** The peer downloads the lineage it is missing and judges the
+  remote tip against its own head (`validate::judge`, rules 1 and 2). An
+  invalid tip is dropped and never enters the log. If its own branch was cut
+  by a removal, it prunes the cut entries. Then it fast-forwards, stands pat
+  (its own head is already the greater), or merges on top of the remote head
+  and announces the merge.
+- **Relay.** A peer that cannot open the vault appends what it is sent and
+  pins the blobs. It validates only that the chain reaches the claimed
+  genesis.
 
 Effects run through a bounded in-memory Tokio channel. They are concurrent and
 not durably retried.
 
 ## Verification
 
-The shareholder path walks actual `previous` links, verifies manifest
-signatures, verifies each author against the preceding share set, and checks
-the genesis hash against the claimed `VaultId` when it reaches genesis.
+The member path applies the rules in
+[Manifest Format And Validation](manifest.md#validation-rules) before anything
+is appended: every manifest above the common ancestor must open, carry a valid
+signature, and be authored by a member of the manifest before it; a removal on
+one branch cuts the removed member's manifests from the other.
 
-The relay-only path verifies the genesis identity when reached but does not
-perform the same per-manifest author verification. It must not be treated as
-equivalent to opening the vault as a shareholder.
+The relay path cannot check authors. It must not be treated as equivalent to
+opening the vault as a member; members validate whatever a relay serves them.
 
 ## Reconciliation
 
-Periodic reconciliation retries missed announcements and pulls from distinct
-reach targets. The default interval is five minutes, with the first pass after
+Periodic reconciliation retries missed announcements and pulls from the
+roster's peers. A vault held only as a relay has no roster to read, so the
+sweep only heals its pins. The default interval is five minutes, with the first pass after
 15 seconds. This is a repair sweep, not the primary write path.
 
 ## Current Limitations
 
-- Fork resolution is one-sided: the peer with the lower head (or, at equal
-  height, the smaller link) merges; the other waits for the merge commit.
-  A peer strictly ahead never pulls a divergent lower branch, so
-  convergence depends on the lower side eventually pulling from it. The
-  log-only relay path keeps only heights above its own and does not merge.
-- Concrete log appends do not independently validate every height transition.
+- The relay path keeps only heights above its own, so a hub does not yet hold
+  every competing head (stage 4).
+- A hub forwards a head written by a browser only to that user's own daemons;
+  other members pick it up on their next reconcile sweep.
+- A push to a member with no endpoint (a browser key) fails and is not
+  retried; such a member reads from the hub.

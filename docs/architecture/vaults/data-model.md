@@ -15,25 +15,27 @@ genesis yields the claimed hash.
 
 ## Manifest
 
-A manifest is a signed, DAG-CBOR-encoded, content-addressed record. It is not
-encrypted, although it contains encrypted secret shares and encrypted
-directory bodies.
+A manifest is a DAG-CBOR-encoded, content-addressed record with a plaintext
+body and an encrypted roster. The full layout is in
+[Manifest Format And Validation](manifest.md).
 
 Conceptually, it binds:
 
-- vault uniqueness and display metadata,
+- a format version and the vault's genesis nonce,
 - a height and link to the previous manifest,
-- the current shareholder set,
+- one sealed share per member (unaddressed),
 - the encrypted root directory and inline directory metadata,
 - pinned external blob hashes,
-- an encrypted operations-log link and Lamport clock,
-- the author and signature.
+- an encrypted operations-log link,
+- and, inside the encrypted roster: the members, the sync peers, the Lamport
+  clock, the author and the signature.
 
-The signature covers the complete manifest state except the signature value.
-Genesis must be signed by one of its shareholders. Later manifests must be
-signed by a shareholder from the preceding manifest.
+The signature covers the body and the roster contents. Genesis must be signed
+by one of its members. Later manifests must be signed by a member of the
+preceding manifest. Only a member can check either.
 
-There is no separate relay list. Hosted routing is part of a share.
+The manifest carries no vault name; names are local labels (see
+[Sharing](sharing.md#vault-names)).
 
 ## Working Tree
 

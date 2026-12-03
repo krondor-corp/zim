@@ -20,6 +20,10 @@ manifest's hash is the vault id, as before.
 
 ### Plaintext
 
+A manifest has two top-level fields: `body` and `roster`.
+
+`body`:
+
 | Field | Meaning |
 | --- | --- |
 | `version` | Format version. Must be `2`; any other value is rejected on open. |
@@ -31,14 +35,18 @@ manifest's hash is the vault id, as before.
 | `pins` | Hashes of every blob this version needs. |
 | `metadata` | Directory bodies, packed inline. Already ciphertext. |
 | `shares` | List of opaque sealed shares. |
-| `roster` | The encrypted roster (below). |
+
+`roster` is the encrypted roster (below).
 
 Links and pins stay plaintext. They are hashes of ciphertext, and a peer that
 is not a member (a hub, a mirror) has to follow them to fetch and serve blobs.
 
-The vault name is gone. A name is a local label each peer keeps for itself
-(the daemon stores it in its vault log). A vault that arrives by sync gets the
-label `vault-<first 8 hex of the id>` until the user renames it.
+The vault name is gone. A name is a local label each peer keeps for itself:
+`VaultLog::label` / `set_label`. The daemon stores it in the `vault_labels`
+table of its log database and renames with `zim vault rename`; the browser
+keeps its labels in `localStorage`. A vault that arrives by sync gets the
+label `vault-<first 8 hex of the id>` (`zim_core::vault::default_label`) until
+the user renames it.
 
 ### Shares
 
@@ -71,10 +79,10 @@ daemon or a web key is not recorded; peers push to every member and every
 
 ### Signature
 
-The signature covers `"zim/manifest/v2"` followed by the DAG-CBOR of every
-plaintext field except `roster`, followed by the DAG-CBOR of the roster
-plaintext with `signature` zeroed. It therefore binds the shares, the links
-and the roster contents together. It cannot be checked without the roster key.
+The signature covers `"zim/manifest/v2"` followed by the DAG-CBOR of one
+value, `{ body, roster, ops_clock, author }`, where `roster` here is the
+plaintext members and sync list. It therefore binds the shares, the links and
+the roster contents together. It cannot be checked without the roster key.
 
 ## Opening A Manifest
 
@@ -126,9 +134,12 @@ The rule is symmetric: it is applied to both branches before any merge.
 Operations are merged only from the surviving prefixes.
 
 If each branch removes the other branch's author, both would be cut. The tie
-is broken deterministically: the branch whose first removing manifest has the
-smaller hash keeps its removal, and the other branch is cut. Every member
-computes the same answer. **This tie-break is a proposal for review.**
+is broken deterministically: the removal authored by the member with the
+smaller `sign_id` stands, and the other branch is cut. Every member computes
+the same answer. An earlier draft compared manifest hashes; that lets a member
+grind a manifest until its hash wins, so the comparison uses a value neither
+side can choose after the fact. The outcome is still arbitrary (it does not
+say who was "right"). **This tie-break is a proposal for review.**
 
 ### Rule 3: history before joining is trusted by hash
 
@@ -156,9 +167,17 @@ serves the web key):
 3. Among the surviving tips take the greatest height, then the greatest link,
    as the head. Tips that did not survive are invalid.
 
-Members merge surviving concurrent branches as before, by replaying operation
-logs from the fork point. A member that finds invalid tips on a hub asks the
-hub to prune them (stage 4).
+Members merge surviving concurrent branches by replaying operation logs from
+the fork point. The merge manifest is written on top of the higher surviving
+head, and its roster is a three-way merge against the fork point: a removal on
+either side wins (and re-seeds the root lineage), additions from both sides
+are kept. A member that finds invalid tips on a hub asks the hub to prune them
+(stage 4).
+
+The entry points are `validate::adopt` (first contact, rule 3),
+`validate::judge` (one tip against the anchor a member already holds) and
+`validate::resolve` (a set of tips). A rejected tip is dropped from the
+member's own log with `VaultLog::prune`.
 
 ## Membership Changes
 

@@ -26,7 +26,7 @@ renamed.
 
 Browser keys are members with no network endpoint of their own. A vault they
 belong to lists their hub as a peer that holds the vault, and the hub retains
-and relays its ciphertext without receiving the secret sealed to the browser
+and serves its ciphertext without receiving the secret sealed to the browser
 key. A browser key learns of a new vault through a sealed invite left in its
 account's inbox on the hub, and keeps its list of vaults in an index only it
 can decrypt.

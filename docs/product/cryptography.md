@@ -7,7 +7,7 @@ types or serialized formats.
 ## Device Identity
 
 Every native peer and browser identity has an Ed25519 key. Signatures identify
-manifest authors, authenticate peer traffic, and let daemons mint short-lived
+manifest authors to other members, authenticate peer traffic, and let daemons mint short-lived
 hub credentials without storing a reusable bearer token.
 
 Private identity keys remain on the device that owns them. Native daemon and
@@ -16,13 +16,22 @@ security remains part of the trust boundary.
 
 ## Vault Access
 
-A vault secret is sealed separately to each shareholder using X25519 key
-agreement and AES key wrapping. Possessing one sealed grant is insufficient;
-the recipient's private key is required to recover the vault secret.
+A vault's root secret is sealed separately to each member with X-Wing, a
+hybrid key encapsulation that combines X25519 with ML-KEM-768, and
+ChaCha20-Poly1305. Recovering it requires the recipient's private key, and an
+attacker has to break both X25519 and ML-KEM to open a recorded share. Each
+device's X-Wing key is derived from the same seed as its identity key and is
+published signed by that identity key.
 
-Every save generates a new vault secret and reissues grants to the current
-shareholders. Removing a shareholder excludes it from future grants, but does
-not erase secrets, plaintext, or historical versions it already obtained.
+Sealed shares carry no recipient. They are all the same size, and a member
+finds its own by trying each one, so a manifest does not say who it was sealed
+for.
+
+The root secret moves forward one step on every save; a member holding it at
+one version can derive the later ones. Removing a member replaces it with a
+fresh secret sealed only to those who remain. That excludes the removed member
+from every later version, but does not erase secrets, plaintext, or historical
+versions it already obtained.
 
 ## Content Encryption
 
@@ -34,8 +43,11 @@ File-body encryption is not AEAD. Integrity relies on the content-addressed
 hash of the ciphertext. A stored plaintext hash supports comparison but is not
 the normal read-time integrity boundary.
 
-Manifests are signed rather than encrypted. This allows peers and hubs to
-verify authorship and traverse history without receiving vault secrets.
+A manifest keeps its links and blob hashes in the clear so that a hub or
+mirror can fetch and serve a vault it cannot read. The member roster, the
+peers and hubs holding the vault, the author and the signature are encrypted
+under a key derived from the root secret. Only a member can check who wrote a
+version; a hub cannot.
 
 ## Transport Encryption
 
@@ -48,8 +60,7 @@ required: a peer that only offers a classical key exchange is refused.
 Connections to relay servers may still use a classical key exchange. Relays
 only forward traffic that is already encrypted between the two peers.
 
-This protects the transport only. Peer authentication (Ed25519) and vault
-secret sealing (X25519) remain classical.
+Peer authentication (Ed25519) remains classical.
 
 ## Content Addressing
 
@@ -64,8 +75,12 @@ make plaintext identities globally stable.
 ## Limitations
 
 - Zim has not received an independent cryptographic or protocol audit.
-- Post-quantum protection covers the transport key exchange only; identity
-  signatures and sealed vault grants are not post-quantum.
+- Post-quantum protection covers confidentiality: the transport key exchange
+  and sealed vault shares. Identity and manifest signatures are Ed25519. A
+  forged signature is an active attack on future writes or on a share being
+  made; it does not decrypt anything already stored or recorded.
+- Browser-key escrow is protected by a passphrase, not by a post-quantum
+  scheme.
 - Compromise of an authorized device exposes content available to that device.
 - Revocation cannot retract historical access.
 - Weak browser passphrases remain vulnerable to offline guessing after escrow

@@ -39,8 +39,10 @@ echo "from alice" | ./bin/dev cli alice vault add demo /readme.md
 ./bin/dev cli alice vault shares add demo bob
 sleep 12   # DHT discovery + OfferShare → bob's vault open
 
-# 7. Bob can see + read alice's file
+# 7. Bob can see + read alice's file. A vault's name is a local label, so
+#    it arrives on bob as `vault-<first 8 hex of the id>`; give it bob's own.
 ./bin/dev cli bob vault list
+./bin/dev cli bob vault rename "$(./bin/dev cli bob vault list | grep -o 'vault-[0-9a-f]\{8\}' | head -1)" demo
 ./bin/dev cli bob vault ls demo /
 ./bin/dev cli bob vault cat demo /readme.md
 # expect: "from alice"
@@ -66,7 +68,7 @@ sleep 5
 
 | Check | Pass condition |
 |---|---|
-| `bob vault list` after share | shows `demo` |
+| `bob vault list` after share | shows `vault-<id8>` (then `demo` after the rename) |
 | `bob vault cat demo /readme.md` | prints `from alice` |
 | `alice vault cat demo /from_bob.txt` | prints `from bob` |
 | Both `head` heights | `≥ 3` (genesis + add + share + bob's write, all in chain) |

@@ -99,7 +99,7 @@ to existing vaults, because no service without an existing vault secret can
 mint the required encrypted grant.
 
 Account sharing is therefore a snapshot of the device roster at share time.
-An existing shareholder must explicitly grant a newly enrolled device access.
+An existing member must explicitly grant a newly enrolled device access.
 
 Removing a device from a hub prevents future hub authentication and removes it
 from future DID resolution. It does not remove the key from existing vault

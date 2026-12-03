@@ -13,6 +13,7 @@ pub mod cat;
 pub mod create;
 pub mod extractor;
 pub mod head;
+pub mod invite;
 pub mod list;
 pub mod log;
 pub mod ls;

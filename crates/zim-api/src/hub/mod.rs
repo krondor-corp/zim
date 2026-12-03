@@ -6,6 +6,7 @@
 //! route *paths* still have no compile-time link — if you change a path
 //! here, change the matching `zim-hub` route.
 
+pub mod account;
 #[cfg(feature = "admin")]
 pub mod admin;
 pub mod auth;

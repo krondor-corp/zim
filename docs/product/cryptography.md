@@ -41,9 +41,12 @@ verify authorship and traverse history without receiving vault secrets.
 
 Peer-to-peer connections use TLS 1.3 over QUIC, with both sides authenticated
 by their device identity keys. The key exchange is hybrid post-quantum
-(X25519 combined with ML-KEM-768), so recorded traffic between two current
-peers is protected against a later quantum attack on the key exchange. A peer
-that does not offer the hybrid group still connects using classical X25519.
+(X25519 combined with ML-KEM-768), so recorded peer traffic is protected
+against a later quantum attack on the key exchange. The hybrid exchange is
+required: a peer that only offers a classical key exchange is refused.
+
+Connections to relay servers may still use a classical key exchange. Relays
+only forward traffic that is already encrypted between the two peers.
 
 This protects the transport only. Peer authentication (Ed25519) and vault
 secret sealing (X25519) remain classical.

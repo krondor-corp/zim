@@ -11,14 +11,24 @@ The peer protocol runs bincode request/reply messages over iroh QUIC using ALPN
 ancestor lookup, head advancement, and connectivity pings.
 
 Connections are TLS 1.3 over QUIC, mutually authenticated by each endpoint's
-Ed25519 key (the peer identity key doubles as the iroh secret key). The
-endpoint is built in `zim_peer::iroh::endpoint_builder`, which pins the rustls
-provider to aws-lc-rs with `prefer-post-quantum`: the hybrid `X25519MLKEM768`
-group is offered first, so two zim peers negotiate a post-quantum key exchange
-and fall back to classical X25519 only with a peer that lacks it. The ring
-provider has no post-quantum groups and must not become the endpoint's
-provider; `crates/zim-peer/tests/post_quantum_handshake.rs` asserts the
-negotiated group.
+Ed25519 key (the peer identity key doubles as the iroh secret key). Every
+endpoint is built in `zim_peer::iroh::endpoint_builder`, which makes the hybrid
+post-quantum `X25519MLKEM768` key exchange mandatory:
+
+- The rustls provider is pinned to aws-lc-rs with `prefer-post-quantum`, so
+  the hybrid group is offered first. The ring provider has no post-quantum
+  groups and must not become the endpoint's provider.
+- An `after_handshake` endpoint hook closes any connection, inbound or
+  outbound and on any ALPN (sync and blobs alike), whose handshake settled on
+  another group. There is no classical fallback between peers.
+
+The requirement is a hook rather than a single-group provider because iroh
+hands the same provider to its HTTPS clients for relays and pkarr, and the
+public n0 relays are still classical-only. Relay links therefore stay
+classical; the peer-to-peer QUIC connection carried over them is still
+end-to-end encrypted with the hybrid exchange.
+`crates/zim-peer/tests/post_quantum_handshake.rs` covers both the negotiated
+group and the refusal of a classical-only dialer.
 
 Addresses come from an in-memory lookup fed by `Peer::introduce`, plus the
 Mainline DHT (pkarr) lookup when discovery is enabled.

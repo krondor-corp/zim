@@ -53,7 +53,7 @@ See [architecture](../architecture/index.md) for dependency direction and subsys
 
 ```
 crates/
-├── zim-crypto/    # Ed25519/X25519 keys, ChaCha20-Poly1305, secret sharing
+├── zim-crypto/    # Ed25519 + X-Wing keys, ChaCha20-Poly1305, sealed shares
 ├── zim-did/       # DIDs: did:key + did:web, documents, resolver trait
 ├── zim-core/      # Core: the vault data model — filesystem, content store, linked data. Iroh-free, wasm-clean
 ├── zim-api/       # Shared HTTP contract + typed client (daemon RPC + hub routes + JWT)

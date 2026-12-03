@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**End-to-end encrypted peer-to-peer storage.** Built on iroh-blobs with ChaCha20-Poly1305 content encryption and X25519 secret sharing.
+**End-to-end encrypted peer-to-peer storage.** Built on iroh-blobs with ChaCha20-Poly1305 content encryption and post-quantum (X-Wing) secret sharing.
 
 > **SECURITY DISCLAIMER**
 >
@@ -14,7 +14,7 @@
 
 ## Overview
 
-Zim organizes data into **vaults**: encrypted, versioned filesystems that synchronize between authorized devices. Hubs can retain and relay ciphertext without becoming vault shareholders.
+Zim organizes data into **vaults**: encrypted, versioned filesystems that synchronize between authorized devices. Hubs can retain and relay ciphertext without becoming vault members.
 
 ## Install
 
@@ -80,7 +80,7 @@ zim vault my-vault ls /
 
 | Crate | Description |
 |-------|-------------|
-| [`zim-crypto`](crates/zim-crypto/) | Ed25519/X25519 keys, ChaCha20-Poly1305, secret sharing |
+| [`zim-crypto`](crates/zim-crypto/) | Ed25519 + X-Wing keys, ChaCha20-Poly1305, sealed shares |
 | [`zim-did`](crates/zim-did/) | `did:key` and `did:web` identities and resolution |
 | [`zim-core`](crates/zim-core/) | Vault data model, filesystem, and linked data |
 | [`zim-api`](crates/zim-api/) | Shared HTTP contracts and typed clients |

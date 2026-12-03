@@ -28,7 +28,7 @@ use crate::state::AppState;
 /// not a shareholder, so `Peer::vault(id)` would fail with
 /// `ShareError::NotFound`. The manifest's `shares` map keys are
 /// [`PublicKey`]s (the addressing for who can decrypt), not the
-/// `SecretShare` payloads, so the JOIN against `user_peers` works
+/// sealed share payloads, so the JOIN against `user_peers` works
 /// without decrypting anything. Lookup errors fall through to
 /// `false` — the caller surfaces 404 to avoid leaking existence.
 pub async fn can_access_vault(state: &AppState, user: &User, vault_id: VaultId) -> bool {

@@ -42,16 +42,21 @@ revision (`Entry::is_same_file_revision`). Every saved rewrite advances an
 entity's ratchet, and a move reuses the entry, so equal ratchets mean "not
 rewritten since". A restore is itself a rewrite, so restored content counts
 as changed relative to the version it came from. The browser checks
-against the hub's current head when a file is opened and again at restore
-time; a fetch failure during the check is an error, never "changed".
+against the vault's current validated head when a file is opened and again at
+restore time; a fetch failure during the check is an error, never "changed".
 
 The browser exposes this as a read-only `WasmVersion` (no `save`) plus
-`WasmVersion::history`, which pages `/api/v0/vaults/{id}/log` and opens
+`WasmVersion::history`. A hub's log holds every branch it was pushed, so the
+browser does not ask it for "the entry at height N": it walks `previous`
+links down from the head it validated (`WebKey::history`, `WebKey::open_at`
+in `zim_api::hub::web_key`), one manifest fetch per version, and opens
 each manifest with the browser's key for its author and an `Access` of
 `Readable`, `Sealed` (no share for this browser — permanent, and the author
 stays unknown because it is inside the encrypted roster), or
 `Unavailable` (the manifest fetch failed — transient, says nothing about
-access; the UI keeps it clickable to retry). The web workspace autosaves notes, at most every 30s of editing (plus on file switch, tab hide/close, and Cmd/Ctrl+S), and each write is a version; expect denser history from browser edits than from the daemon. Its History view restores per file —
+access; the UI keeps it clickable to retry). The walk stops at a manifest the
+hub cannot serve, so in the browser an unavailable version ends the list
+instead of appearing in it. The web workspace autosaves notes, at most every 30s of editing (plus on file switch, tab hide/close, and Cmd/Ctrl+S), and each write is a version; expect denser history from browser edits than from the daemon. Its History view restores per file —
 whole-vault restore would clobber concurrent work in unrelated paths.
 
 The daemon exposes the same two reads locally (no hub, no auth beyond the

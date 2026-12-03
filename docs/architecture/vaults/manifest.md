@@ -44,7 +44,7 @@ is not a member (a hub, a mirror) has to follow them to fetch and serve blobs.
 The vault name is gone. A name is a local label each peer keeps for itself:
 `VaultLog::label` / `set_label`. The daemon stores it in the `vault_labels`
 table of its log database and renames with `zim vault rename`; the browser
-keeps its labels in `localStorage`. A vault that arrives by sync gets the
+keeps its labels in its encrypted account index on the hub ([hub.md](hub.md)). A vault that arrives by sync gets the
 label `vault-<first 8 hex of the id>` (`zim_core::vault::default_label`) until
 the user renames it.
 

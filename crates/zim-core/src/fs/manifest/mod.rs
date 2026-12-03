@@ -430,7 +430,7 @@ mod tests {
         let alice = PrivateKey::generate();
         let (manifest, _) = genesis(&alice, &[], &[]);
 
-        // A relay adds a pin (or rewrites any other plaintext field)…
+        // A hub adds a pin (or rewrites any other plaintext field)…
         let mut moved = manifest.clone();
         moved
             .body

@@ -96,7 +96,7 @@ pub async fn apply_chain_log_only<L: VaultLog>(
     }
 
     // Append every entry and download every pin from the peer that
-    // pushed: who else holds the vault is in the roster, which a relay
+    // pushed: who else holds the vault is in the roster, which a hub
     // cannot read.
     for (manifest, link) in &manifests {
         let previous = (!manifest.is_genesis()).then(|| manifest.previous().clone());

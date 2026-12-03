@@ -5,6 +5,7 @@
 //! - **Key sharing (post-quantum)**: X-Wing (X25519 + ML-KEM-768) keys derived
 //!   from the same seed as the identity ([`PrivateKey::kem`]); the vault root
 //!   ratchet is sealed to them as unaddressed [`SealedShare`]s.
+//! - **Sealed boxes**: a short message sealed to an X-Wing key ([`sealed_box`]).
 //! - **Roster encryption**: an AEAD key derived from the root ratchet
 //!   ([`EntryRatchet::roster_key`]).
 
@@ -12,6 +13,7 @@ mod jwt;
 mod kem;
 mod keys;
 mod ratchet;
+pub mod sealed_box;
 mod sealed_share;
 mod secret;
 
@@ -23,5 +25,6 @@ pub use kem::{
 };
 pub use keys::{PrivateKey, PublicKey};
 pub use ratchet::{EntryId, EntryRatchet};
+pub use sealed_box::SealedBoxError;
 pub use sealed_share::{RootGrant, SealedShare, SealedShareError, VaultNonce};
 pub use secret::{Secret, SecretError, BLAKE3_HASH_SIZE};

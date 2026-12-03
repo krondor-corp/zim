@@ -16,7 +16,7 @@ use crate::blobs::{BlobError, BlobStore};
 use crate::fs::{AbsPath, ManifestError, Member};
 use crate::linked_data::{Hash, Link};
 
-use super::log::{VaultLog, VaultLogError};
+use super::log::{leaf_tips, Head, VaultLog, VaultLogError};
 use super::{Vault, VaultError, VaultId};
 
 // -- in-memory test fixtures --
@@ -64,6 +64,7 @@ pub(super) struct MemLogError;
 #[derive(Debug, Clone)]
 struct MemEntry {
     current: Link,
+    previous: Option<Link>,
     height: u64,
 }
 
@@ -115,7 +116,7 @@ impl VaultLog for MemLog {
         id: VaultId,
         name: String,
         current: Link,
-        _previous: Option<Link>,
+        previous: Option<Link>,
         height: u64,
     ) -> Result<(), VaultLogError<Self::Error>> {
         self.labels.lock().unwrap().entry(id).or_insert(name);
@@ -127,8 +128,32 @@ impl VaultLog for MemLog {
         {
             return Err(VaultLogError::Conflict);
         }
-        entries.push(MemEntry { current, height });
+        entries.push(MemEntry {
+            current,
+            previous,
+            height,
+        });
         Ok(())
+    }
+
+    async fn tips(
+        &self,
+        id: VaultId,
+        hidden: &[Link],
+    ) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
+        let entries: Vec<_> = self
+            .inner
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|e| (Head::new(e.current.clone(), e.height), e.previous.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(leaf_tips(&entries, hidden))
     }
 
     async fn height(&self, id: VaultId) -> Result<u64, VaultLogError<Self::Error>> {

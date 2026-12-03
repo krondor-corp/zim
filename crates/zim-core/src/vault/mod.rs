@@ -15,10 +15,12 @@
 //! manifests are specified in `docs/architecture/vaults/manifest.md`;
 //! the rules live in [`validate`].
 
+pub mod chain;
 pub mod error;
 pub mod history;
 pub mod id;
 pub mod log;
+pub mod resolved;
 pub mod validate;
 
 #[cfg(test)]
@@ -27,7 +29,7 @@ mod tests;
 pub use error::VaultError;
 pub use history::{Access, HistoryEntry, VersionSummary};
 pub use id::VaultId;
-pub use log::{Head, VaultLog, VaultLogError};
+pub use log::{leaf_tips, Head, VaultLog, VaultLogError};
 
 use zim_crypto::{EntryRatchet, KemPublicKey, PrivateKey, PublicKey, SealedShare};
 

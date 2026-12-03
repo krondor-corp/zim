@@ -23,7 +23,8 @@ decrypted working tree, blob storage, and a history index.
 
 ## Lifecycle
 
-1. Load the canonical manifest link from `VaultLog`.
+1. Load the canonical manifest link from `VaultLog`. (A web key has no log of
+   its own: it resolves the head among the hub's tips, see [hub.md](hub.md).)
 2. Open the manifest: trial-decrypt the shares with the local key, decrypt the
    roster, and check the signature.
 3. Decrypt the filesystem into a mutable working tree.

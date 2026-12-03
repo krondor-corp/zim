@@ -38,17 +38,19 @@ A **tip** is a log entry that no other log entry names as `previous`.
 `VaultLog::tips(id, hidden)` returns them; entries in `hidden` are treated as
 absent, so hiding a junk tip uncovers the entry below it.
 
-Three things come out of a hub's log:
+Two things come out of a hub's log:
 
 - The peer wire: `HeadReply` carries `tips: Vec<Head>` instead of one head. A
   member that pulls from any peer judges each tip it does not hold
   (`validate::judge`), in descending order. A daemon answers with its own
   log's tips, normally one.
 - `GET /api/v0/vaults/:id/heads`: the tips, for the web key.
-- `GET /api/v0/vaults/:id/log`: entries by height, for history views.
 
-`GET /api/v0/vaults/:id/head` is removed. "The hub's head" is not a meaningful
-value: the greatest tip may be junk.
+`GET /api/v0/vaults/:id/head` and `GET /api/v0/vaults/:id/log` are removed.
+"The hub's head" is not a meaningful value: the greatest tip may be junk. The
+same goes for "the entry at height N": it may be a removed member's fork. A
+web key lists history by walking `previous` links down from the head it
+validated.
 
 ### Known gap: merged branches stay tips
 
@@ -60,8 +62,8 @@ A manifest that named both parents would let a relay retire the merged tip.
 
 ## Read Access
 
-Any signed-in account on the hub can fetch a blob by hash, and the tips and log
-of a vault by id. The hub cannot restrict reads to members, because it does
+Any signed-in account on the hub can fetch a blob by hash, and the tips of a
+vault by id. The hub cannot restrict reads to members, because it does
 not know them. What it serves is ciphertext and the plaintext half of
 manifests (chain shape, pins, number of shares).
 
@@ -91,7 +93,14 @@ Propagation without a forward list:
 ## How A Web Key Opens A Vault
 
 The web key runs the same code as the daemon for every decision:
-`zim_core::vault::validate` and `zim_core::vault::resolved`.
+`zim_core::vault::validate` and `zim_core::vault::resolved`. The flow around
+them is `zim_api::hub::web_key::WebKey`, written once over a `Transport`. The
+browser SDK supplies `fetch` with a JWT minted per call; the e2e harness
+supplies a native bearer transport. The stores under it (`HubBlobStore`,
+`HubVaultLog`, `HubAccountStore`) are the hub's routes and nothing else.
+
+`HubVaultLog` has tips and no head: `VaultLog::head` on it is an error, so no
+code path can open the greatest tip unvalidated.
 
 1. Fetch the tips.
 2. If the account index (below) holds a trust anchor for the vault: run
@@ -106,11 +115,18 @@ The web key runs the same code as the daemon for every decision:
    an orphaned write (the web key and a daemon wrote at the same time). Merge
    it onto the head with the same operation-log merge the daemon uses
    (`zim_core::vault::chain::merge`), save, and prune the orphaned tip.
-6. Submit a prune for every tip `resolve` found invalid.
+6. Submit a prune for every tip `resolve` found invalid. The prune names the
+   whole invalid part of the branch, from the tip down to the last manifest
+   that is still valid; pruning only the tip would uncover the invalid
+   manifest under it as the next tip.
 7. Store the resolved head as the new trust anchor.
 
 A tip that could not be judged because a blob was missing is neither used nor
 pruned.
+
+An open handle follows the hub by re-reading the tips. When they are exactly
+the head it is at, nothing happened. Otherwise it runs the steps above again
+with its current head as the anchor (`WebKey::refresh`).
 
 ## Prune
 
@@ -177,8 +193,15 @@ account's inbox: `POST /api/v0/inbox/:pubkey`, where `:pubkey` is the web key.
 
 An invite is a hint, not a grant. It carries no key material for the vault.
 The web key still has to `adopt` a head that opens with its own share, so a
-forged invite can at most make it look at a vault id and find nothing it can
-open; such an entry is dropped from the index.
+forged invite can at most make it list a vault id and find nothing it can
+open.
+
+An entry that does not open stays in the index. The web key cannot tell a
+forged invite from a real one that arrived before the version that adds it
+reached the hub, and dropping the second kind would lose the vault for good
+(the invite is already deleted). **For review:** any enrolled device that
+knows a web key's public key can therefore add dead entries to that account's
+vault list. The client has no way to remove an entry yet.
 
 Who sends invites: the daemon, when `zim vault create` seals to an account
 roster that has a web key, and when `zim vault shares add` adds a member whose
@@ -215,11 +238,17 @@ detached share in place of a member's key (`validate::Reader`):
 3. Check that one of the publishing account's enrolled keys is a member in the
    resolved head's decrypted roster. If not, the vault reads as unpublished.
 
-### Fail closed on an unreadable tip
+### Fail closed on a tip it cannot validate
 
-If any tip the gateway considers does not open with the share
-(`Rejection::Unreadable` or `ForkUnreadable`), the vault reads as unpublished
-(404).
+The gateway sorts the tips it cannot use into two kinds:
+
+- **Foreign.** The tip does not decode as a manifest, does not chain to the
+  vault, or forks from history the share never opened
+  (`Rejection::Undecodable`, `Unchained`, `ForkUnreadable`). It was not built
+  on anything the grant reads. The gateway ignores it.
+- **Everything else** (`Unreadable`, `AuthorNotMember`, a missing blob): the
+  tip sits on history the grant reads, and the gateway cannot validate it.
+  The vault reads as unpublished (404).
 
 A removal re-seeds the root lineage, so the head after a removal does not open
 with the old share. The hub cannot tell that head from junk. If it ignored
@@ -229,11 +258,15 @@ So an unreadable tip closes the gateway.
 
 - After a removal the publisher republishes, which seals a fresh share. This
   is the behaviour before this change too.
-- A junk tip pushed by some enrolled device also closes the gateway. The
-  publisher's web key prunes it the next time it opens the vault (the prune is
-  the publisher's own, so the gateway honours it), and the link works again.
-  **This is a denial-of-service lever** for any enrolled device that knows the
-  vault id. The alternative is the hijack above.
+- A tip that extends readable history with a manifest the share does not open
+  also closes the gateway, whoever pushed it. The publisher's web key prunes
+  it the next time it opens the vault (the prune is the publisher's own, so
+  the gateway honours it), and the link works again. **This is a
+  denial-of-service lever** for any enrolled device that knows the vault id
+  and can fetch its head. The alternative is the hijack above.
+- Only a web key prunes. A publisher with daemons and no web key has no way to
+  clear such a tip short of publishing again after the next valid write.
+  **Open item.**
 
 ## What The Hub Learns
 

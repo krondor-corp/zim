@@ -54,8 +54,8 @@ pub async fn account_devices(state: &ServiceState) -> Result<AccountRoster, Rost
 }
 
 /// Map the hub's device rows to a roster, checking each device's key
-/// agreement key against the device's own identity. The hub relays
-/// those keys; it does not get to vouch for them.
+/// agreement key against the device's own identity. The hub passes
+/// those keys on; it does not get to vouch for them.
 ///
 /// A relayed key has no endpoint of its own: the hub the roster names
 /// for it joins the sync list, so the vault is there for it to read.

@@ -7,7 +7,7 @@ order: 7
 
 All vault content is encrypted with ChaCha20-Poly1305 before it leaves
 your device. Only devices holding a share can decrypt. The hub stores
-and relays only ciphertext.
+and serves only ciphertext.
 
 Shares are sealed with a hybrid post-quantum scheme (X25519 combined
 with ML-KEM), and so is the connection between peers. Someone who
@@ -50,7 +50,7 @@ Device identities and signatures are not post-quantum yet.
   with, and how much data each holds.
 - Everything in a vault you publish.
 
-## The hub as a relay
+## What the hub is for
 
 The hub runs as a peer that pins **ciphertext** for your vaults, so your
 data stays available and syncs between your devices even when some are

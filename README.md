@@ -14,7 +14,7 @@
 
 ## Overview
 
-Zim organizes data into **vaults**: encrypted, versioned filesystems that synchronize between authorized devices. Hubs can retain and relay ciphertext without becoming vault members.
+Zim organizes data into **vaults**: encrypted, versioned filesystems that synchronize between authorized devices. Hubs can retain and serve ciphertext without becoming vault members.
 
 ## Install
 

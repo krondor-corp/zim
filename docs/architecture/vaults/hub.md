@@ -1,0 +1,247 @@
+# The Hub As A Blind Relay
+
+This is the specification for how a hub holds vaults once manifests hide their
+membership (see [Manifest Format And Validation](manifest.md)). It covers what
+the hub stores and serves, how a web key picks a head out of what the hub
+serves, how a web key learns which vaults it has, and how publishing works.
+
+The starting point: a hub cannot open a roster. It cannot tell who a vault's
+members are, who wrote a manifest, or whether a manifest is valid. Everything
+below follows from not pretending otherwise.
+
+## What The Hub Is
+
+- The hub runs the same `Peer` as a daemon and takes the relay path: it walks
+  the plaintext `previous` links of what it is pushed, appends every manifest
+  to its log and pins the blobs.
+- The hub is never a roster member. Members list it in the roster's `sync`
+  list so daemons push to it; the hub does not see that list.
+- The hub keeps no per-vault member list and no per-vault forward list.
+
+## Accepting Pushes
+
+A push (`HeadAdvanced`) is accepted when the sender is an enrolled device. The
+hub does not ask whether the sender is a member; it cannot.
+
+One service-level carve-out stays: the hub also accepts pushes for a published
+vault from the devices of the account that published it (`published_by`), and
+pulls such a vault from that account's daemons. That is a policy of the
+gateway service. It does not make the hub a member or a validator.
+
+## The Log Keeps Every Head
+
+The relay path used to drop any chain that was not higher than its own head.
+It now appends every chain it is pushed, so the hub's log can hold several
+competing branches of one vault.
+
+A **tip** is a log entry that no other log entry names as `previous`.
+`VaultLog::tips(id, hidden)` returns them; entries in `hidden` are treated as
+absent, so hiding a junk tip uncovers the entry below it.
+
+Three things come out of a hub's log:
+
+- The peer wire: `HeadReply` carries `tips: Vec<Head>` instead of one head. A
+  member that pulls from any peer judges each tip it does not hold
+  (`validate::judge`), in descending order. A daemon answers with its own
+  log's tips, normally one.
+- `GET /api/v0/vaults/:id/heads`: the tips, for the web key.
+- `GET /api/v0/vaults/:id/log`: entries by height, for history views.
+
+`GET /api/v0/vaults/:id/head` is removed. "The hub's head" is not a meaningful
+value: the greatest tip may be junk.
+
+### Known gap: merged branches stay tips
+
+A merge manifest has one `previous`. The branch that was merged in keeps a tip
+that no entry points at, so tips accumulate at the hub with every merge. They
+are valid, lower than the head, and harmless: members judge them and move on.
+A manifest that named both parents would let a relay retire the merged tip.
+**Proposed follow-up, not in this stage.**
+
+## Read Access
+
+Any signed-in account on the hub can fetch a blob by hash, and the tips and log
+of a vault by id. The hub cannot restrict reads to members, because it does
+not know them. What it serves is ciphertext and the plaintext half of
+manifests (chain shape, pins, number of shares).
+
+**Flag for review:** this is weaker than before, when the hub checked the
+caller against the manifest's shareholder list. A vault id or blob hash is now
+a capability for ciphertext among the hub's accounts. Ids are 256-bit hashes
+and are not listed anywhere by the hub.
+
+## Head Writes From A Web Key
+
+`POST /api/v0/vaults/:id/head` takes the hash of a manifest already uploaded.
+The hub checks the plaintext chain only: a genesis must hash to the vault id;
+anything else must name a `previous` that the log holds one height below. It
+appends the manifest and pins what it pins.
+
+Propagation without a forward list:
+
+- The hub announces the new head to the **writer's own daemons** (it knows the
+  writer's account, not the vault's members).
+- A member daemon that fast-forwards, or adopts a vault for the first time,
+  re-announces the head to its roster peers other than the one it pulled from
+  (**gossip on fast-forward**). A peer that already holds the head does
+  nothing, so this terminates.
+- Everyone else learns from their reconcile sweep, which pulls from the hub
+  because the hub is in the roster's `sync` list.
+
+## How A Web Key Opens A Vault
+
+The web key runs the same code as the daemon for every decision:
+`zim_core::vault::validate` and `zim_core::vault::resolved`.
+
+1. Fetch the tips.
+2. If the account index (below) holds a trust anchor for the vault: run
+   `validate::resolve(anchor, tips)`.
+3. If not (first contact): `validate::adopt` the tips in descending order
+   until one adopts, then `resolve` the rest against it. This is rule 3: a
+   reader with no history trusts a head that opens for it and chains to the
+   vault id. Rule 2 still applies across the tips, so a removed member's fork
+   loses to the branch that removed them no matter which is tried first.
+4. Open the vault at the resolved head.
+5. If a valid tip authored by this key is not an ancestor of the head, it is
+   an orphaned write (the web key and a daemon wrote at the same time). Merge
+   it onto the head with the same operation-log merge the daemon uses
+   (`zim_core::vault::chain::merge`), save, and prune the orphaned tip.
+6. Submit a prune for every tip `resolve` found invalid.
+7. Store the resolved head as the new trust anchor.
+
+A tip that could not be judged because a blob was missing is neither used nor
+pruned.
+
+## Prune
+
+`POST /api/v0/vaults/:id/prune` with `{ "links": [...] }`.
+
+**A prune is one account's verdict, and the hub applies it only to that
+account.** The hub records `(account, vault, link)`. From then on the tips it
+serves that account, and the tips its gateway considers for that account's
+publication, leave those entries out. Nothing is deleted, and no other
+account's view changes.
+
+**This deviates from the brief**, which had the hub hide a pruned branch from
+everyone and delete it after a grace period. The reason: the hub cannot check
+a prune. If one account's prune hid a branch from all accounts, then any
+enrolled account that knew a vault id could hide the valid head from every web
+key (a freshness attack by, for example, a removed member), and a removed
+member could hide the branch that removed them and steer a published site to
+their own fork. Scoping a prune to the account that made it removes both
+attacks and costs each member account one validation of the same junk, which
+it must do anyway.
+
+Consequences:
+
+- The hub retains pruned branches indefinitely. There is no grace period
+  because nothing is scheduled for deletion. Reclaiming storage from junk
+  needs a quota design; **out of scope here**.
+- Daemons do not prune at the hub. They re-judge a junk tip when they see it
+  and drop it.
+
+## Finding Vaults: The Account Index And The Inbox
+
+The hub serves no vault list. A web key learns its vaults from two things the
+hub stores for the account without being able to read them.
+
+### Account index
+
+One encrypted blob per account: `GET /api/v0/index`, `PUT /api/v0/index`.
+
+- Plaintext is DAG-CBOR: `{ vaults: { <vault id>: { label, anchor } } }`.
+  `label` is the web key's name for the vault. `anchor` is the last head the
+  web key validated (`{ link, height }`), absent until first contact.
+- Encrypted with ChaCha20-Poly1305 under
+  `HKDF-SHA256(web key seed, "zim/account-index/v1")`.
+- The hub stores `(version, blob)`. A `PUT` names the version it replaces and
+  fails with 409 if the stored one differs; the client reloads, reapplies its
+  change and retries.
+
+The hub sees the blob's size and when it changes.
+
+### Inbox
+
+A member that adds a web key to a vault drops an invite in the web key
+account's inbox: `POST /api/v0/inbox/:pubkey`, where `:pubkey` is the web key.
+
+- The invite is `{ vault_id, label }`, sealed with X-Wing to the web key's key
+  agreement key (`SealedBox`, HKDF label `zim/sealed-box/v1`, context
+  `zim/invite/v1`). `label` is the sender's name for the vault, offered as a
+  starting label.
+- The hub accepts an invite from any enrolled device, for a recipient that is
+  an enrolled web key. It stores the ciphertext and a timestamp, not the
+  sender. Invites are capped in size (4 KiB) and count (256 per account).
+- The web key reads `GET /api/v0/inbox`, opens what it can, adds unknown vault
+  ids to its index, and deletes the invites (`DELETE /api/v0/inbox/:id`).
+
+An invite is a hint, not a grant. It carries no key material for the vault.
+The web key still has to `adopt` a head that opens with its own share, so a
+forged invite can at most make it look at a vault id and find nothing it can
+open; such an entry is dropped from the index.
+
+Who sends invites: the daemon, when `zim vault create` seals to an account
+roster that has a web key, and when `zim vault shares add` adds a member whose
+DID resolves through this daemon's own hub. A web key that creates a vault
+writes its index directly.
+
+**Limits, for review:**
+
+- The hub sees that an enrolled device posted to an account's inbox, and when.
+  It does not see which vault. It can still correlate accounts by which vault
+  ids they fetch.
+- Sharing to a web key on a different hub is not supported: the sender is not
+  enrolled there, so neither its invite nor its pushes are accepted.
+
+## Publishing
+
+Publishing is out of band of the sync protocol. The hub is never a roster
+member.
+
+- A member seals a detached share (`Vault::detached_share`) with X-Wing to the
+  hub's key agreement key and hands it over (`PUT /api/v0/vaults/:id/mirror`).
+  It is stored in `vault_mirrors.share` and never appears in a manifest.
+- The hub uses the share only to serve the gateway (`/gw/<vault id>/…`).
+
+### Resolving the head to serve
+
+The gateway applies the same validation rules as the web key, with the
+detached share in place of a member's key (`validate::Reader`):
+
+1. Take the vault's tips, minus those the publishing account has pruned.
+2. First use: `adopt` the highest tip that opens with the share. Afterwards:
+   `resolve` the tips against the anchor stored with the grant
+   (`vault_mirrors.anchor`), and store the new head as the anchor.
+3. Check that one of the publishing account's enrolled keys is a member in the
+   resolved head's decrypted roster. If not, the vault reads as unpublished.
+
+### Fail closed on an unreadable tip
+
+If any tip the gateway considers does not open with the share
+(`Rejection::Unreadable` or `ForkUnreadable`), the vault reads as unpublished
+(404).
+
+A removal re-seeds the root lineage, so the head after a removal does not open
+with the old share. The hub cannot tell that head from junk. If it ignored
+unreadable tips, a removed member, who can still extend the old lineage with
+manifests the old share opens, would control what the published link serves.
+So an unreadable tip closes the gateway.
+
+- After a removal the publisher republishes, which seals a fresh share. This
+  is the behaviour before this change too.
+- A junk tip pushed by some enrolled device also closes the gateway. The
+  publisher's web key prunes it the next time it opens the vault (the prune is
+  the publisher's own, so the gateway honours it), and the link works again.
+  **This is a denial-of-service lever** for any enrolled device that knows the
+  vault id. The alternative is the hijack above.
+
+## What The Hub Learns
+
+- Which enrolled device pushed which vault id, and when.
+- Which account fetched or wrote which vault id.
+- Chain shape, pins, sizes, and the number of shares per manifest.
+- That a device posted an invite to an account, and when.
+- For a published vault: everything, by design.
+
+It does not learn member identities, key agreement keys, sync peers, authors,
+or vault names.

@@ -46,19 +46,13 @@ impl Display for Head {
 }
 
 /// The tips of a set of log entries: every entry that no other entry
-/// names as its `previous`, greatest (height, link) first. Entries in
-/// `hidden` are treated as absent, so hiding a tip uncovers the entry
-/// below it. Shared by every [`VaultLog`] that keeps whole entries.
-pub fn leaf_tips(entries: &[(Head, Option<Link>)], hidden: &[Link]) -> Vec<Head> {
-    let is_hidden = |link: &Link| hidden.iter().any(|h| h.hash() == link.hash());
-    let visible: Vec<&(Head, Option<Link>)> = entries
-        .iter()
-        .filter(|(head, _)| !is_hidden(&head.link))
-        .collect();
-    let mut tips: Vec<Head> = visible
+/// names as its `previous`, greatest (height, link) first. Shared by
+/// every [`VaultLog`] that keeps whole entries.
+pub fn leaf_tips(entries: &[(Head, Option<Link>)]) -> Vec<Head> {
+    let mut tips: Vec<Head> = entries
         .iter()
         .filter(|(head, _)| {
-            !visible.iter().any(|(_, previous)| {
+            !entries.iter().any(|(_, previous)| {
                 previous
                     .as_ref()
                     .is_some_and(|p| p.hash() == head.link.hash())
@@ -145,13 +139,8 @@ pub trait VaultLog: Send + Sync + Debug + Clone + 'static {
     /// Every tip of the vault: each entry that no other entry names as
     /// its `previous`, greatest (height, link) first. A member's log
     /// normally has one; a relay's has one per branch it was pushed,
-    /// valid or not, because it cannot judge them. Entries in `hidden`
-    /// are treated as absent.
-    async fn tips(
-        &self,
-        id: VaultId,
-        hidden: &[Link],
-    ) -> Result<Vec<Head>, VaultLogError<Self::Error>>;
+    /// valid or not, because it cannot judge them.
+    async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>>;
 
     /// Return the greatest height that has any entries.
     async fn height(&self, id: VaultId) -> Result<u64, VaultLogError<Self::Error>>;

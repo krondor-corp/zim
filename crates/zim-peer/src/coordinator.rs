@@ -285,7 +285,7 @@ where
     // `req` accept and discard them.
 
     pub async fn handle_head(&self, _sender: PublicKey, req: HeadRequest) -> HeadReply {
-        let tips = self.log.tips(req.vault_id, &[]).await.unwrap_or_default();
+        let tips = self.log.tips(req.vault_id).await.unwrap_or_default();
         HeadReply {
             vault_id: req.vault_id,
             tips,

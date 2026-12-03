@@ -67,7 +67,7 @@ pub async fn open_resolved<B: BlobStore, L: VaultLog>(
     anchor: Option<&Link>,
 ) -> Result<Vault<B, L>, ResolveError<L::Error>> {
     let tips: Vec<Link> = log
-        .tips(id, &[])
+        .tips(id)
         .await?
         .into_iter()
         .map(|tip| tip.link)

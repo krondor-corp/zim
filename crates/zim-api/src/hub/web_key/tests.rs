@@ -2,7 +2,7 @@
 //!
 //! `FakeHub` answers the hub's routes from memory, with the hub's own
 //! rules: it checks only that a new head chains to something it holds,
-//! serves every tip, and applies a prune to the account that made it.
+//! serves every tip, and drops whatever it is asked to prune.
 //! Alice owns the vault, Bob reads it with a web key, Mallory is the
 //! member Alice removes.
 
@@ -27,8 +27,6 @@ use crate::hub::vault::{HeadsResponse, PruneBody, WriteHeadBody};
 struct State {
     blobs: HashMap<Hash, Vec<u8>>,
     entries: Vec<(Head, Option<Link>)>,
-    /// (account, link)
-    prunes: Vec<(&'static str, Link)>,
     indexes: HashMap<&'static str, (u64, String)>,
     inboxes: HashMap<&'static str, Vec<InboxItem>>,
 }
@@ -72,16 +70,10 @@ impl FakeHub {
         }
     }
 
-    /// The tips this account is served.
+    /// The tips the hub serves, to any account.
     fn tips(&self) -> Vec<Link> {
         let state = self.state.lock().unwrap();
-        let hidden: Vec<Link> = state
-            .prunes
-            .iter()
-            .filter(|(account, _)| *account == self.account)
-            .map(|(_, link)| link.clone())
-            .collect();
-        leaf_tips(&state.entries, &hidden)
+        leaf_tips(&state.entries)
             .into_iter()
             .map(|tip| tip.link)
             .collect()
@@ -163,23 +155,16 @@ impl Transport for FakeHub {
                     return Err(status(404));
                 }
                 let state = self.state.lock().unwrap();
-                let hidden: Vec<Link> = state
-                    .prunes
-                    .iter()
-                    .filter(|(account, _)| *account == me)
-                    .map(|(_, link)| link.clone())
-                    .collect();
                 json(&HeadsResponse {
-                    tips: leaf_tips(&state.entries, &hidden),
+                    tips: leaf_tips(&state.entries),
                 })
             }
             (Method::POST, ["api", "v0", "vaults", _, "head"]) => self.write_head(body),
             (Method::POST, ["api", "v0", "vaults", _, "prune"]) => {
                 let body: PruneBody = serde_json::from_slice(body).unwrap();
+                let gone = |link: &Link| body.links.iter().any(|l| l.hash() == link.hash());
                 let mut state = self.state.lock().unwrap();
-                state
-                    .prunes
-                    .extend(body.links.into_iter().map(|link| (me, link)));
+                state.entries.retain(|(head, _)| !gone(&head.link));
                 Ok(Bytes::new())
             }
             (Method::GET, ["api", "v0", "index"]) => {
@@ -332,7 +317,7 @@ async fn bob_lands_on_alices_head_past_mallorys_fork_and_a_junk_tip() {
     let junk = cast.hub.push_junk(9);
 
     // The hub stored all three branches and serves them to Bob.
-    let served = cast.hub.as_account("bob").tips();
+    let served = cast.hub.tips();
     assert_eq!(
         served,
         vec![junk.clone(), forked.clone(), alices_head.clone()]
@@ -347,11 +332,9 @@ async fn bob_lands_on_alices_head_past_mallorys_fork_and_a_junk_tip() {
     );
     assert_eq!(read(&bobs, "/b.md").await, None);
 
-    // It pruned them: the hub serves Bob's account only Alice's head.
-    assert_eq!(cast.hub.as_account("bob").tips(), vec![alices_head.clone()]);
-    // A prune is Bob's verdict, not the hub's: Mallory's account still
-    // sees every branch.
-    assert_eq!(cast.hub.as_account("mallory").tips().len(), 3);
+    // It pruned them, and a prune is for everyone: the hub now serves
+    // only Alice's head, to any account.
+    assert_eq!(cast.hub.tips(), vec![alices_head.clone()]);
 
     // A handle Bob had open from before follows to the same place.
     let mut bobs_first = bobs_first;

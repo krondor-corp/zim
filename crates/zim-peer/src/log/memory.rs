@@ -82,11 +82,7 @@ impl VaultLog for MemoryVaultLog {
         Ok(())
     }
 
-    async fn tips(
-        &self,
-        id: VaultId,
-        hidden: &[Link],
-    ) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
+    async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
         let inner = self.inner.lock();
         let entries: Vec<_> = inner
             .get(&id)
@@ -97,7 +93,7 @@ impl VaultLog for MemoryVaultLog {
                     .collect()
             })
             .unwrap_or_default();
-        Ok(leaf_tips(&entries, hidden))
+        Ok(leaf_tips(&entries))
     }
 
     async fn height(&self, id: VaultId) -> Result<u64, VaultLogError<Self::Error>> {

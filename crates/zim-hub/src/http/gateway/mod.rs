@@ -19,8 +19,8 @@
 //! a removed member — who can still extend the old lineage — would
 //! decide what the link serves. So a tip built on readable history
 //! that the grant cannot fully validate makes the vault read as
-//! unpublished until its publisher publishes again (or prunes the tip,
-//! if it was junk). Spec: `docs/architecture/vaults/hub.md`.
+//! unpublished until its publisher publishes again (or a member's web
+//! key prunes the tip, if it was junk). Spec: `docs/architecture/vaults/hub.md`.
 //!
 //! A file is served with its mime type. A folder serves its `index.html`
 //! when it has one, else a listing. Published content is not the hub's,
@@ -40,7 +40,7 @@ use zim_core::vault::validate::{self, Reader, Rejection, ValidateError};
 use zim_core::vault::{Vault, VaultId};
 use zim_peer::{BlobsProvider, SqliteVaultLog, VaultLog};
 
-use crate::database::models::{UserPeer, VaultMirror, VaultPrune};
+use crate::database::models::{UserPeer, VaultMirror};
 use crate::state::AppState;
 
 /// Scripts may run, but in an opaque origin with no claim on the hub's.
@@ -148,13 +148,9 @@ pub(crate) async fn open_grant(
         kem: &kem,
     };
 
-    // The publisher's own prunes apply: that is how they clear junk.
-    let hidden = VaultPrune::for_user(grant.user_id, vault_id, &state.db)
-        .await
-        .unwrap_or_default();
     let tips: Vec<Link> = coord
         .log()
-        .tips(vault_id, &hidden)
+        .tips(vault_id)
         .await
         .ok()?
         .into_iter()

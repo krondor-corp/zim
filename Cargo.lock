@@ -7143,7 +7143,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "zim-crypto",
- "zim-did",
 ]
 
 [[package]]

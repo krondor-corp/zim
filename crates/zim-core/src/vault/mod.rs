@@ -94,8 +94,8 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
 
     /// Mint a fresh vault owned by `owner`, with the local label `label`.
     ///
-    /// Generates the root ratchet, mints an empty root dir blob, builds
-    /// + signs + persists the genesis manifest, and appends the genesis
+    /// Generates the root ratchet, mints an empty root dir blob, builds,
+    /// signs and persists the genesis manifest, and appends the genesis
     /// entry to the log. The vault id is the hash of the genesis
     /// manifest blob.
     pub async fn init(
@@ -493,6 +493,38 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
     /// already holds. Returns whether it was listed.
     pub fn remove_sync(&mut self, node_id: &PublicKey) -> bool {
         self.roster.remove_sync(node_id)
+    }
+
+    /// Carry another branch's membership changes into this handle, ahead
+    /// of a merge save. `fork` is the roster both branches started from,
+    /// `theirs` the roster at the end of the other branch; this handle
+    /// stands on the end of ours.
+    ///
+    /// Whoever they added is added; whoever they removed is removed
+    /// (which re-seeds the root lineage, exactly as a local removal
+    /// does). A merge that kept our roster as it was would silently
+    /// re-admit a member the other branch removed.
+    #[allow(clippy::result_large_err)]
+    pub fn merge_roster(
+        &mut self,
+        fork: &Roster,
+        theirs: &Roster,
+    ) -> Result<(), VaultError<L::Error>> {
+        for removed in fork.removed_in(theirs) {
+            self.remove_member(&removed)?;
+        }
+        for member in theirs.members() {
+            if !fork.is_member(&member.sign_id) {
+                self.add_member(member)?;
+            }
+        }
+        for node in fork.sync().filter(|n| !theirs.is_sync(n)) {
+            self.remove_sync(node);
+        }
+        for node in theirs.sync().filter(|n| !fork.is_sync(n)) {
+            self.add_sync(*node);
+        }
+        Ok(())
     }
 
     /// Seal a share to `recipient` **without** adding it to the vault:

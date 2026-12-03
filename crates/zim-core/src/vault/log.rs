@@ -227,9 +227,6 @@ pub trait VaultLog: Send + Sync + Debug + Clone + 'static {
     async fn prune(&self, id: VaultId, links: &[Link]) -> Result<(), VaultLogError<Self::Error>>;
 
     /// Rename the vault locally.
-    async fn set_label(
-        &self,
-        id: VaultId,
-        label: String,
-    ) -> Result<(), VaultLogError<Self::Error>>;
+    async fn set_label(&self, id: VaultId, label: String)
+        -> Result<(), VaultLogError<Self::Error>>;
 }

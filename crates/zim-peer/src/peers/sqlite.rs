@@ -40,67 +40,29 @@ impl SqlitePeerStore {
             db: Database::in_memory()?,
         })
     }
-
-    /// Insert or replace a contact, stamping its `via` (the relay host it
-    /// is reached through). The trait [`upsert`](PeerStore::upsert)
-    /// delegates here with `via = None`; `hub peers sync` calls this
-    /// directly with the hub for `kind = web` devices.
-    ///
-    /// `added_at` survives a re-add (the `ON CONFLICT` branch leaves it);
-    /// `notes` is preserved when the new value is `NULL`. A DID already
-    /// enrolled under a *different* nick trips the `did UNIQUE`
-    /// constraint, surfacing as a backend error — one contact, one name.
-    pub async fn upsert_via(
-        &self,
-        nick: &str,
-        identity: Did,
-        via: Option<Did>,
-        trusted: bool,
-        notes: Option<String>,
-    ) -> Result<(), StoreError> {
-        let now = chrono::Utc::now().timestamp();
-        let did = identity.to_string();
-        let via = via.map(|v| v.to_string());
-        let conn = self.db.conn();
-        conn.execute(
-            "INSERT INTO contacts (nick, did, trusted, added_at, notes, via)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(nick) DO UPDATE SET
-                 did = excluded.did,
-                 trusted = excluded.trusted,
-                 notes = COALESCE(excluded.notes, contacts.notes),
-                 via = excluded.via,
-                 kem_pk = CASE WHEN contacts.did = excluded.did
-                               THEN contacts.kem_pk ELSE NULL END",
-            params![nick, did, trusted, now, notes, via],
-        )
-        .map_err(backend)?;
-        Ok(())
-    }
 }
 
 /// Columns selected for every contact, in order — kept in one place so
 /// the row mapper and the three `SELECT`s can't drift.
-const COLS: &str = "nick, did, trusted, added_at, notes, via, kem_pk";
+const COLS: &str = "nick, did, trusted, added_at, notes, kem_pk";
 
 /// A raw contact row in `COLS` order: `(nick, did, trusted, added_at,
-/// notes, via, kem_pk)`. Fed to [`row_to_entry`].
+/// notes, kem_pk)`. Fed to [`row_to_entry`].
 type ContactRow = (
     String,
     String,
     bool,
     i64,
     Option<String>,
-    Option<String>,
     Option<DbKemPublicKey>,
 );
 
-/// Map a `(nick, did, trusted, added_at, notes, via, kem_pk)` row into a
+/// Map a `(nick, did, trusted, added_at, notes, kem_pk)` row into a
 /// [`PeerEntry`], parsing the stored DID strings back into
-/// [`Identity`]s. A row whose DID/via no longer parses is a corrupt
+/// [`Identity`]s. A row whose DID no longer parses is a corrupt
 /// write, surfaced as a backend error rather than silently skipped.
 fn row_to_entry(
-    (nick, did, trusted, added_at, notes, via, kem_pk): ContactRow,
+    (nick, did, trusted, added_at, notes, kem_pk): ContactRow,
 ) -> Result<PeerEntry, StoreError> {
     let parse = |s: &str| -> Result<Did, StoreError> {
         Did::parse(s).map_err(|e| {
@@ -110,11 +72,9 @@ fn row_to_entry(
         })
     };
     let identity = parse(&did)?;
-    let via = via.as_deref().map(parse).transpose()?;
     Ok(PeerEntry {
         nick,
         identity,
-        via,
         kem_pk: kem_pk.map(Into::into),
         trusted,
         added_at,
@@ -132,7 +92,6 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContactRow> {
         row.get(3)?,
         row.get(4)?,
         row.get(5)?,
-        row.get(6)?,
     ))
 }
 
@@ -173,9 +132,27 @@ impl PeerStore for SqlitePeerStore {
         trusted: bool,
         notes: Option<String>,
     ) -> Result<(), StoreError> {
-        // Direct contact (no relay). For a hosted (browser) contact, the
-        // caller uses [`Self::upsert_via`] to stamp the hub.
-        self.upsert_via(nick, identity, None, trusted, notes).await
+        // `added_at` survives a re-add (the `ON CONFLICT` branch leaves
+        // it); `notes` is preserved when the new value is `NULL`; a
+        // cached KEM key follows the identity, not the nick. A DID
+        // already enrolled under a *different* nick trips the `did
+        // UNIQUE` constraint — one contact, one name.
+        let now = chrono::Utc::now().timestamp();
+        let did = identity.to_string();
+        let conn = self.db.conn();
+        conn.execute(
+            "INSERT INTO contacts (nick, did, trusted, added_at, notes)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(nick) DO UPDATE SET
+                 did = excluded.did,
+                 trusted = excluded.trusted,
+                 notes = COALESCE(excluded.notes, contacts.notes),
+                 kem_pk = CASE WHEN contacts.did = excluded.did
+                               THEN contacts.kem_pk ELSE NULL END",
+            params![nick, did, trusted, now, notes],
+        )
+        .map_err(backend)?;
+        Ok(())
     }
 
     async fn set_kem_pk(&self, identity: &Did, kem_pk: &KemPublicKey) -> Result<(), StoreError> {
@@ -270,31 +247,6 @@ mod tests {
         assert!(!second.trusted);
         assert_eq!(second.notes.as_deref(), Some("my macbook"));
         assert_eq!(second.added_at, first.added_at);
-    }
-
-    #[tokio::test]
-    async fn upsert_via_roundtrips_the_relay_host() {
-        let store = SqlitePeerStore::in_memory().unwrap();
-        let browser = did_key();
-        let hub = did_key();
-
-        // A web device is reached via the hub.
-        store
-            .upsert_via("browser", browser.clone(), Some(hub.clone()), true, None)
-            .await
-            .unwrap();
-        let entry = store.get("browser").await.unwrap().unwrap();
-        assert_eq!(entry.identity, browser);
-        assert_eq!(entry.via.as_ref(), Some(&hub), "via host round-trips");
-
-        // A plain `upsert` (the trait path) is a direct contact — no via.
-        store.upsert("daemon", did_key(), true, None).await.unwrap();
-        assert!(store.get("daemon").await.unwrap().unwrap().via.is_none());
-
-        // list_trusted carries via too.
-        let trusted = store.list_trusted().await.unwrap();
-        let b = trusted.iter().find(|e| e.nick == "browser").unwrap();
-        assert_eq!(b.via.as_ref(), Some(&hub));
     }
 
     #[tokio::test]

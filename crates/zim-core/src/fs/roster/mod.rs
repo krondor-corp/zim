@@ -109,6 +109,10 @@ impl Roster {
         self.sync.remove(node_id)
     }
 
+    pub fn is_sync(&self, node_id: &PublicKey) -> bool {
+        self.sync.contains(node_id)
+    }
+
     /// Everyone to push a new head to and pull from: every sync peer
     /// and every member, minus `me`, each once. A member with no
     /// endpoint (a web key) is included — the roster does not record
@@ -174,7 +178,10 @@ mod tests {
         assert!(!after.remove_member(&mallory.public()), "already gone");
 
         assert_eq!(before.removed_in(&after), vec![mallory.public()]);
-        assert!(after.removed_in(&before).is_empty(), "an add is not a removal");
+        assert!(
+            after.removed_in(&before).is_empty(),
+            "an add is not a removal"
+        );
         assert_eq!(after.kem_pk(&alice.public()), Some(&alice.kem().public()));
     }
 

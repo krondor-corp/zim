@@ -138,7 +138,11 @@ async fn a_manifest_by_someone_who_was_never_a_member_is_cut() {
 async fn junk_that_is_not_a_manifest_is_invalid() {
     let mut cast = cast().await;
     let v1 = write(&mut cast.alices, "/a.md", b"one").await;
-    let junk = cast.blobs.put_raw(b"not a manifest".to_vec()).await.unwrap();
+    let junk = cast
+        .blobs
+        .put_raw(b"not a manifest".to_vec())
+        .await
+        .unwrap();
 
     let result = judge(&cast.blobs, &cast.bob, &v1, &junk).await;
     assert!(matches!(
@@ -218,7 +222,9 @@ async fn mallory_forks_from_before_her_removal_and_is_rejected() {
     assert_eq!(verdict.head().link, removal);
 
     // Alice reaches the same verdict on her own daemon.
-    let alices = judge(&cast.blobs, &cast.alice, &removal, &m1).await.unwrap();
+    let alices = judge(&cast.blobs, &cast.alice, &removal, &m1)
+        .await
+        .unwrap();
     assert_eq!(alices.theirs.link, fork);
 }
 
@@ -334,7 +340,9 @@ async fn carol_joins_late_and_trusts_earlier_history_by_hash() {
     // A fork from where she can read is judged normally.
     let mut bobs = cast.handle(&cast.bob, &joined).await;
     let bobs_branch = write(&mut bobs, "/bob.md", b"concurrent").await;
-    let verdict = judge(&cast.blobs, &carol, &head, &bobs_branch).await.unwrap();
+    let verdict = judge(&cast.blobs, &carol, &head, &bobs_branch)
+        .await
+        .unwrap();
     assert_eq!(verdict.theirs.link, bobs_branch);
 }
 
@@ -342,9 +350,14 @@ async fn carol_joins_late_and_trusts_earlier_history_by_hash() {
 async fn adopting_a_head_under_the_wrong_vault_id_fails() {
     let mut cast = cast().await;
     let head = write(&mut cast.alices, "/a.md", b"one").await;
-    let other = Vault::init("other".to_string(), &cast.alice, cast.blobs.clone(), MemLog::default())
-        .await
-        .unwrap();
+    let other = Vault::init(
+        "other".to_string(),
+        &cast.alice,
+        cast.blobs.clone(),
+        MemLog::default(),
+    )
+    .await
+    .unwrap();
 
     let result = adopt(&cast.blobs, &cast.bob, other.id(), &head).await;
     assert!(matches!(
@@ -398,7 +411,11 @@ async fn bobs_web_key_resolves_alices_head_among_mallorys_tips() {
 
     // -- and Bob reads the right content there --
     let bobs = cast.handle(&cast.bob, &removal).await;
-    let body = bobs.fs().cat(&AbsPath::new("/a.md").unwrap()).await.unwrap();
+    let body = bobs
+        .fs()
+        .cat(&AbsPath::new("/a.md").unwrap())
+        .await
+        .unwrap();
     assert_eq!(body, b"the real one");
 }
 

@@ -362,7 +362,10 @@ mod tests {
         for node in sync {
             roster.add_sync(*node);
         }
-        (Manifest::seal(body, &roster, 7, &root, alice).unwrap(), root)
+        (
+            Manifest::seal(body, &roster, 7, &root, alice).unwrap(),
+            root,
+        )
     }
 
     #[test]

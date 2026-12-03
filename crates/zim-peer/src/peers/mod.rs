@@ -25,12 +25,6 @@ use zim_did::Did;
 pub struct PeerEntry {
     pub nick: String,
     pub identity: Did,
-    /// The relay host this contact is *reached through*, mirroring
-    /// [`Share::via`](zim_core::fs::Share::via): `None` for a directly
-    /// dialable peer (a daemon), `Some(host)` for a browser/web device
-    /// reached via its hub. Distinct from `identity` ("who"), this is
-    /// "where" — see the `recipient` vs `reach` split on `Share`.
-    pub via: Option<Did>,
     /// Whether this contact is *trusted*. Trusted contacts (your own
     /// devices, plus anyone you explicitly trust) are auto-propagated
     /// into the vaults you own; untrusted ones are shareable but opt-in

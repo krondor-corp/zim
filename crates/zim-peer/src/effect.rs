@@ -34,15 +34,12 @@ pub enum Effect {
     /// Tell `peer_id` we advanced — push, no reply expected. The sole
     /// notify mechanism: the receiver turns it into a `PullFromPeer`,
     /// accepting per its [`AcceptPolicy`](crate::AcceptPolicy) if the
-    /// vault is new, or fast-forwarding if known. `recipient` is the
-    /// shareholder this push serves — `peer_id` itself for a direct
-    /// share, the hosted client when `peer_id` is its relay.
+    /// vault is new, or fast-forwarding if known.
     AnnounceHead {
         peer_id: PublicKey,
         vault_id: VaultId,
         // Boxed: `Head` dwarfs the other variant, and an effect is moved
         // through an mpsc queue, so keep the enum small.
         head: Box<Head>,
-        recipient: PublicKey,
     },
 }

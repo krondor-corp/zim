@@ -380,7 +380,10 @@ async fn a_vault_that_arrives_without_a_label_gets_a_default_one() {
     assert!(bobs.label().starts_with("vault-"));
 
     // -- Bob renames it; the label is his alone --
-    bobs_log.set_label(id, "alice's taxes".into()).await.unwrap();
+    bobs_log
+        .set_label(id, "alice's taxes".into())
+        .await
+        .unwrap();
     let bobs = Vault::open_with_head(id, alices.manifest_link().clone(), blobs, bobs_log, &bob)
         .await
         .expect("bob reopens");

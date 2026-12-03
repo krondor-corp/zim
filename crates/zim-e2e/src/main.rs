@@ -129,7 +129,7 @@ fn run() -> Result<()> {
     println!("[1/6] boot: {} daemons on free ports", nicks.len());
     let mut harness = Harness::boot(&zim_bin, &nicks, &root.join("data/e2e"), opts.keep)?;
 
-    println!("[2/6] wire: address books + direct NodeAddr introduction");
+    println!("[2/6] wire: address books + direct EndpointAddr introduction");
     harness.wire_peers()?;
 
     if let Some(rounds) = opts.fork_rounds {

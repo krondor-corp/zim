@@ -5,6 +5,10 @@ Quick-start for contributors and AI agents.
 ## Prerequisites
 
 - Rust toolchain (stable)
+- A C compiler (clang or gcc; Xcode command line tools on macOS,
+  `build-essential` on Debian/Ubuntu). The peer transport's TLS runs on
+  aws-lc-rs, which compiles AWS-LC from source. CMake is only needed on
+  targets its `cc`-based build does not cover.
 - [confit](https://confit.krondor.org) >= 0.5 (dev port map; `bin/dev` and `bin/minio` require it):
   `curl -fsSL https://raw.githubusercontent.com/krondor-corp/confit/main/install.sh | bash`
 - SQLite 3

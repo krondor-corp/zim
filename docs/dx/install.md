@@ -10,6 +10,9 @@ Both put `zim` in `~/.cargo/bin/`, so make sure that's on your `$PATH`.
 ## Prerequisites
 
 - Rust toolchain (`rustup`), edition 2021 — stable is fine.
+- A C compiler (clang or gcc) — aws-lc-rs, the TLS provider behind the peer
+  transport, builds AWS-LC from source. See
+  [Getting Started](getting-started.md#prerequisites).
 - `tmux` if you want to use `./bin/dev` to spin up multiple peers locally.
 - macOS / Linux. Windows untested.
 

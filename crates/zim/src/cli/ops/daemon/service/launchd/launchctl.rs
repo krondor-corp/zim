@@ -13,6 +13,10 @@ use std::process::{Command, Output};
 /// launchctl's exit status for "no such service in this domain".
 const NOT_FOUND: i32 = 113;
 
+/// `bootout`'s exit status (ESRCH, "No such process") when the job
+/// isn't loaded — what it reports right after an uninstall.
+const NO_SUCH_PROCESS: i32 = 3;
+
 /// `bootout`'s exit status (EINPROGRESS) when the job is still exiting.
 const IN_PROGRESS: i32 = 36;
 
@@ -62,7 +66,7 @@ impl Launchctl {
         let out = launchctl(&args)?;
         match out.status.code() {
             Some(0) | Some(IN_PROGRESS) => Ok(Bootout::Requested),
-            Some(NOT_FOUND) => Ok(Bootout::NotLoaded),
+            Some(NOT_FOUND) | Some(NO_SUCH_PROCESS) => Ok(Bootout::NotLoaded),
             _ => Err(failure(&command_line(&args), &out)),
         }
     }

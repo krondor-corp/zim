@@ -11,7 +11,7 @@ below follows from not pretending otherwise.
 
 ## What The Hub Is
 
-- The hub runs the same `Peer` as a daemon and takes the hub path: it walks
+- The hub runs the same `Peer` as a daemon, on the path for a peer that is not a member: it walks
   the plaintext `previous` links of what it is pushed, appends every manifest
   to its log and pins the blobs.
 - The hub is never a roster member. Members list it in the roster's `sync`

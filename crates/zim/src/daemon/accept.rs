@@ -4,8 +4,8 @@
 //! book. A push about a vault we already mirror is always accepted (the
 //! sender passed the chain-validity check at our last sync); a push
 //! about a **new** vault is accepted only when the sender is someone we
-//! know. The recipient is trivially ourselves, so it isn't checked —
-//! that distinction matters for the hub, not a single-identity daemon.
+//! know. Acceptance only lets the pull happen; what it brings back is
+//! validated by the sync layer before any of it is kept.
 
 use async_trait::async_trait;
 use zim_crypto::PublicKey;
@@ -85,7 +85,6 @@ mod tests {
     fn sync(sender: PublicKey, known_vault: bool) -> IncomingSync {
         IncomingSync {
             sender,
-            recipient: sender,
             vault_id: vault_id(),
             known_vault,
         }

@@ -36,10 +36,13 @@
 //! and re-sealing to the remaining holders. Nothing here enforces that;
 //! the vault does.
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce};
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
+use serde_with::DeserializeAs as _;
 use sha2::Sha256;
 
 use crate::kem::{KemError, KemPublicKey, KemSecretKey, KEM_CIPHERTEXT_SIZE};
@@ -83,10 +86,50 @@ pub struct RootGrant {
 }
 
 /// A [`RootGrant`] sealed to one (unnamed) recipient.
-#[serde_with::serde_as]
-#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct SealedShare(#[serde_as(as = "serde_with::Bytes")] Vec<u8>);
+///
+/// Serializes as raw bytes in binary formats (the manifest) and as
+/// unpadded base64url text in human-readable ones (JSON bodies).
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct SealedShare(Vec<u8>);
+
+impl std::fmt::Display for SealedShare {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&URL_SAFE_NO_PAD.encode(&self.0))
+    }
+}
+
+impl std::str::FromStr for SealedShare {
+    type Err = SealedShareError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        URL_SAFE_NO_PAD
+            .decode(s)
+            .map(Self)
+            .map_err(|_| SealedShareError::Malformed)
+    }
+}
+
+impl Serialize for SealedShare {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            serializer.collect_str(self)
+        } else {
+            serializer.serialize_bytes(&self.0)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SealedShare {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            String::deserialize(deserializer)?
+                .parse()
+                .map_err(serde::de::Error::custom)
+        } else {
+            serde_with::Bytes::deserialize_as(deserializer).map(Self)
+        }
+    }
+}
 
 impl SealedShare {
     /// Seal `ratchet` — the root state that derives the root key at
@@ -315,5 +358,12 @@ mod tests {
         let back: SealedShare = bincode::deserialize(&bytes).unwrap();
         assert_eq!(back, share);
         assert_eq!(back.open(&bob.kem(), &vault).unwrap().sealed_at, 7);
+
+        // In JSON (an HTTP body) it is one base64url string.
+        let json = serde_json::to_string(&share).unwrap();
+        assert_eq!(json, format!("\"{share}\""));
+        let back: SealedShare = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, share);
+        assert!("not base64 !!".parse::<SealedShare>().is_err());
     }
 }

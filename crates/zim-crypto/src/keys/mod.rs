@@ -1,10 +1,8 @@
 mod private;
 mod public;
-mod sharing;
 
 pub use private::PrivateKey;
 pub use public::PublicKey;
-pub use sharing::{SharingPrivateKey, SharingPublicKey};
 
 pub const PRIVATE_KEY_SIZE: usize = 32;
 pub const PUBLIC_KEY_SIZE: usize = 32;

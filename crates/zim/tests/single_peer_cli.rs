@@ -224,6 +224,20 @@ fn single_peer_round_trip() {
         ls_after_rm_json["items"].as_array().unwrap().is_empty(),
         "ls after rm: {ls_after_rm}"
     );
+
+    // rename — the name is this daemon's own label, so renaming writes
+    // no new version, and the vault answers to the new name at once.
+    let (head_before, _) = run(&home, &["vault", "head", "demo"]);
+    let (renamed, _) = run(&home, &["vault", "rename", "demo", "work notes"]);
+    let renamed_json: serde_json::Value = serde_json::from_str(renamed.trim()).expect("rename");
+    assert_eq!(renamed_json["previous"], "demo", "rename: {renamed}");
+    assert_eq!(renamed_json["name"], "work notes", "rename: {renamed}");
+    let (vaults_renamed, _) = run(&home, &["vault", "list"]);
+    let listed: Vec<serde_json::Value> =
+        serde_json::from_str(vaults_renamed.trim()).expect("vaults json");
+    assert_eq!(listed[0]["name"], "work notes", "vaults: {vaults_renamed}");
+    let (head_renamed, _) = run(&home, &["vault", "head", "work notes"]);
+    assert_eq!(head_renamed, head_before, "a rename is not a new version");
 }
 
 /// The DIDs a vault is sealed to, from `zim vault shares list` JSON.

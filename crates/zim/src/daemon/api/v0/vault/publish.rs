@@ -1,10 +1,11 @@
 //! `POST /api/v0/vaults/:vault_id/publish` — publish the vault through the
 //! paired hub's public gateway.
 //!
-//! Seals this version's root state to the hub's key as a *detached* share
-//! (off the manifest, so the hub reads but can never author) and hands it
-//! to the hub, which pulls the vault from this account's daemons and keeps
-//! it. Revoking any share later re-seeds the vault and ends the
+//! Seals this version's root state to the hub's key agreement key as a
+//! *detached* share (off the manifest and off the roster, so the hub
+//! reads but is never a member) and hands it to the hub, which pulls
+//! the vault from this account's daemons and keeps it. Publishing is
+//! out of band of the sync protocol. Revoking any share later re-seeds the vault and ends the
 //! publication; publish again to resume.
 
 use axum::extract::State;
@@ -42,7 +43,7 @@ pub async fn handler(
 ) -> Result<impl IntoResponse, PublishError> {
     let client = paired_hub(&state)?;
     let hub = client
-        .hub_key(state.resolver().as_ref())
+        .hub_kem_key(state.resolver().as_ref())
         .await
         .map_err(|e| PublishError::Hub(e.to_string()))?;
     let share = vault

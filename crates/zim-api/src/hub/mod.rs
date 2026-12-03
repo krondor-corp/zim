@@ -40,4 +40,4 @@ pub use mirror::{
     PublicationRequest, PublicationResponse, PublishBody, PublishRequest, UnpublishRequest,
 };
 pub use resolver::HttpDidResolver;
-pub use vaults::{VaultItem, VaultsRequest, VaultsResponse};
+pub use vaults::VaultItem;

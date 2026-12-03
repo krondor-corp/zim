@@ -2,9 +2,11 @@
 //! decrypted, for anyone with the link.
 //!
 //! The hub reads a vault here only through a publish grant (see
-//! [`VaultMirror`]): a share sealed to the hub's key and kept off the
-//! manifest. A grant counts while its user still owns a shareholder key
-//! on the head; the first grant that opens the head wins. A revocation
+//! [`VaultMirror`]): a share sealed to the hub's key agreement key and
+//! kept off the manifest and off the roster. Publishing is out of band
+//! of the sync protocol — the hub is never a member. A grant counts
+//! while its user still owns a member key in the head's decrypted
+//! roster; the first grant that opens the head wins. A revocation
 //! re-seeds the vault's root lineage, so earlier grants stop opening it
 //! and the vault reads as unpublished until someone publishes again.
 //!
@@ -22,9 +24,9 @@ use axum::routing::get;
 use axum::Router;
 use zim_core::fs::{AbsPath, Entry};
 use zim_core::vault::{Vault, VaultId};
-use zim_peer::{BlobsProvider, SqliteVaultLog};
+use zim_crypto::SealedShare;
+use zim_peer::{BlobsProvider, SqliteVaultLog, VaultLog};
 
-use crate::access::read_manifest_shareholders;
 use crate::database::models::{UserPeer, VaultMirror};
 use crate::state::AppState;
 
@@ -88,7 +90,7 @@ async fn serve(state: &AppState, vault_id: VaultId, path: &str) -> Response {
     }
 }
 
-/// Open the head through the first grant whose user still holds a share.
+/// Open the head through the first grant whose user is still a member.
 async fn open_published(state: &AppState, vault_id: VaultId) -> Option<Published> {
     let grants = match VaultMirror::for_vault(vault_id, &state.db).await {
         Ok(grants) => grants,
@@ -97,46 +99,53 @@ async fn open_published(state: &AppState, vault_id: VaultId) -> Option<Published
             return None;
         }
     };
-    if grants.is_empty() {
-        return None;
-    }
-    let shareholders = read_manifest_shareholders(state, vault_id).await?;
-    let coord = state.peer.coord();
     for grant in grants {
-        if !owns_any(state, grant.user_id, &shareholders).await {
-            continue;
-        }
-        match Vault::open_with_share(
-            vault_id,
-            coord.blobs().clone(),
-            coord.log().clone(),
-            state.peer.secret(),
-            &grant.share,
-        )
-        .await
-        {
-            Ok(vault) => return Some(vault),
-            // Most likely re-seeded by a revocation since this grant.
-            Err(e) => tracing::debug!(%vault_id, "gateway grant no longer opens: {e}"),
+        if let Some(vault) = open_grant(state, vault_id, grant.user_id, &grant.share).await {
+            return Some(vault);
         }
     }
     None
 }
 
-async fn owns_any(
+/// Open `vault_id`'s head through `share`, a grant from `user_id` — or
+/// nothing, when the hub does not hold the vault, the share does not
+/// open the head (most likely a revocation re-seeded it since), or the
+/// publisher is no longer in the roster the share decrypts.
+pub(crate) async fn open_grant(
     state: &AppState,
+    vault_id: VaultId,
     user_id: uuid::Uuid,
-    shareholders: &[zim_crypto::PublicKey],
-) -> bool {
-    for pk in shareholders {
-        if UserPeer::user_owns_pubkey(user_id, pk, &state.db)
+    share: &SealedShare,
+) -> Option<Published> {
+    let coord = state.peer.coord();
+    let head = coord.log().head(vault_id, None).await.ok()?;
+    let vault = match Vault::open_with_share(
+        vault_id,
+        head.link,
+        coord.blobs().clone(),
+        coord.log().clone(),
+        state.peer.secret(),
+        share,
+    )
+    .await
+    {
+        Ok(vault) => vault,
+        Err(e) => {
+            tracing::debug!(%vault_id, "gateway grant does not open the head: {e}");
+            return None;
+        }
+    };
+    let members: Vec<_> = vault.roster().member_ids().copied().collect();
+    for member in &members {
+        if UserPeer::user_owns_pubkey(user_id, member, &state.db)
             .await
             .unwrap_or(false)
         {
-            return true;
+            return Some(vault);
         }
     }
-    false
+    tracing::debug!(%vault_id, "gateway grant's publisher is no longer a member");
+    None
 }
 
 async fn file(vault: &Published, at: &AbsPath, entry: &Entry) -> Response {
@@ -181,7 +190,7 @@ async fn folder(vault: &Published, vault_id: VaultId, at: &AbsPath) -> Response 
         })
         .collect();
     let page = Listing {
-        vault: vault.name(),
+        vault: vault.label(),
         path: at.to_string(),
         rows,
     };

@@ -1,17 +1,21 @@
-//! `POST /api/v0/vaults/{vault_id}/head` — advance the vault head.
+//! `POST /api/v0/vaults/{vault_id}/head` — add a head to the vault.
 //!
 //! The browser (or any authenticated client) submits the blake3 hash
-//! of a new manifest blob it already pushed via `PUT /api/v0/blob`. The hub:
+//! of a new manifest blob it already pushed via `PUT /api/v0/blob`.
+//!
+//! The hub **cannot validate** a manifest: the author, the signature
+//! and the roster are all encrypted to the vault's members. It checks
+//! only what the plaintext half lets it check — that the manifest is
+//! chained to something it already holds for this vault — and leaves
+//! the rest to members (`zim_core::vault::validate`). The hub:
 //!
 //! 1. Fetches the manifest blob from the store (must already be there).
-//! 2. Verifies the manifest signature.
-//! 3. Verifies the author was a shareholder on the *previous* manifest
-//!    (or on themselves for genesis).
-//! 4. Checks chain continuity: `new.previous == current.link` and
-//!    `new.height == current.height + 1`.
-//!    Genesis vaults (no current head) are accepted unconditionally.
-//! 5. Appends the new head to the log.
-//! 6. Tags the manifest blob persistent (it would otherwise be GC'd).
+//! 2. Checks the plaintext chain: a genesis must hash to the vault id;
+//!    anything else must name a `previous` the log holds for this vault,
+//!    one height below.
+//! 3. Appends the new head to the log.
+//! 4. Tags the manifest blob persistent (it would otherwise be GC'd).
+//! 5. Pushes the head to the writer's own daemons.
 
 use std::str::FromStr;
 
@@ -22,17 +26,18 @@ use axum::Json;
 use zim_core::blobs::BlobStore;
 use zim_core::fs::Manifest;
 use zim_core::linked_data::{Hash, Link, LD_CBOR_CODEC};
-use zim_core::vault::{Head, VaultId};
+use zim_core::vault::{default_label, Head, VaultId};
 use zim_peer::{Effect, VaultLog};
 // Shared wire types — mirrored by `zim_api::hub::vault::WriteHeadRequest`.
 use zim_api::hub::vault::{WriteHeadBody, WriteHeadResponse};
 
+use crate::database::models::{PeerKind, UserPeer};
 use crate::http::auth::RequireUser;
 use crate::state::AppState;
 
 pub async fn handler(
     State(state): State<AppState>,
-    RequireUser(_user): RequireUser,
+    RequireUser(user): RequireUser,
     Path(vault_id): Path<VaultId>,
     Json(req): Json<WriteHeadBody>,
 ) -> Response {
@@ -58,59 +63,43 @@ pub async fn handler(
         }
     };
 
-    // Fetch current head + manifest (if vault already exists in log).
-    let current = if log.exists(vault_id).await.unwrap_or(false) {
-        match log.head(vault_id, None).await {
-            Ok(head) => match blobs.get_cbor::<Manifest, _>(&head.link).await {
-                Ok(prev_manifest) => Some((head, prev_manifest)),
-                Err(e) => {
-                    tracing::error!("failed to fetch current head manifest: {e}");
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "could not read current head",
-                    )
-                        .into_response();
-                }
-            },
-            Err(e) => {
-                tracing::error!("log.head: {e}");
-                return (StatusCode::INTERNAL_SERVER_ERROR, "log error").into_response();
-            }
-        }
-    } else {
-        None
-    };
-
-    // 2 + 3. Signature + author-in-previous-shares.
-    if let Err(e) = manifest.verify_author(current.as_ref().map(|(_, m)| m)) {
-        return (
-            StatusCode::BAD_REQUEST,
-            format!("manifest verification failed: {e}"),
-        )
-            .into_response();
-    }
-
-    // 4. Chain continuity (non-genesis only).
-    if let Some((ref head, ref prev_manifest)) = current {
-        if manifest.previous() != &head.link {
+    // 2. Plaintext chain.
+    let previous_link = if manifest.is_genesis() {
+        if VaultId::from_genesis_link(&manifest_link) != vault_id {
             return (
-                StatusCode::CONFLICT,
-                "previous link does not match current head",
+                StatusCode::BAD_REQUEST,
+                "genesis manifest does not hash to this vault id",
             )
                 .into_response();
         }
-        if manifest.height() != prev_manifest.height() + 1 {
-            return (StatusCode::CONFLICT, "height must be current + 1").into_response();
+        None
+    } else {
+        let previous = manifest.previous().clone();
+        let heights = match log.has(vault_id, previous.clone()).await {
+            Ok(heights) => heights,
+            Err(e) => {
+                tracing::error!("log.has: {e}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "log error").into_response();
+            }
+        };
+        if heights.is_empty() {
+            return (
+                StatusCode::CONFLICT,
+                "previous link is not a version this hub holds for the vault",
+            )
+                .into_response();
         }
-    }
+        if !heights.contains(&manifest.height().wrapping_sub(1)) {
+            return (StatusCode::CONFLICT, "height must be previous + 1").into_response();
+        }
+        Some(previous)
+    };
 
-    let previous_link = current.as_ref().map(|(head, _)| head.link.clone());
-
-    // 5. Append to log.
+    // 3. Append to log.
     if let Err(e) = log
         .append(
             vault_id,
-            manifest.name().to_string(),
+            default_label(vault_id),
             manifest_link.clone(),
             previous_link,
             manifest.height(),
@@ -121,7 +110,7 @@ pub async fn handler(
         return (StatusCode::INTERNAL_SERVER_ERROR, "log append failed").into_response();
     }
 
-    // 6. Tag the manifest blob AND everything it pins (file-content blobs,
+    // 4. Tag the manifest blob AND everything it pins (file-content blobs,
     //    dir bodies, the prior manifest) so none of them are GC'd. The
     //    manifest's `pins` set is exactly that closure.
     if let Err(e) = blobs.tag(hash).await {
@@ -139,13 +128,11 @@ pub async fn handler(
         "head POST (vault advanced)"
     );
 
-    // 7. Push the new head to the vault's shareholders over iroh so the
-    //    user's daemons sync browser-side changes through the same protocol
-    //    peers use with each other. Fire-and-forget.
-    match log.head(vault_id, None).await {
-        Ok(head) => announce_to_shareholders(&state, vault_id, head, &manifest).await,
-        Err(e) => tracing::warn!(vault_id = %vault_id, "head fan-out skipped: {e}"),
-    }
+    // 5. Push the new head to the writer's daemons over iroh, so
+    //    browser-side changes reach them through the same protocol peers
+    //    use with each other. Fire-and-forget.
+    let head = Head::new(manifest_link, manifest.height());
+    announce_to_writers_daemons(&state, user.id(), vault_id, head).await;
 
     (
         StatusCode::OK,
@@ -157,48 +144,46 @@ pub async fn handler(
         .into_response()
 }
 
-/// Push the freshly-advanced `head` to the vault's shareholders over iroh,
-/// so the user's daemons learn about browser-side changes through the same
-/// `HeadAdvanced` push peers use to sync with each other.
-///
-/// One message per share — dial the `via` host for a hosted client, else the
-/// client itself, carrying `recipient = client` so a downstream relay knows
-/// whose push it is. We skip the hub itself and the key that authored this head
-/// (the browser writer already has it). Each daemon turns the push into a pull,
-/// bootstrapping the vault if it's new (it accepts because the hub is in its
-/// address book, via `zim hub login`). Fire-and-forget: dial failures (an
-/// offline daemon) are logged, never surfaced.
-async fn announce_to_shareholders(
+/// Push `head` to the daemons enrolled to the account that just wrote
+/// it. The hub does not know who a vault's members are, so it cannot
+/// fan a write out to them; what it does know is which devices belong
+/// to the signed-in writer. Each daemon turns the push into a pull (it
+/// accepts because the hub is in its address book, via `zim hub login`)
+/// and validates what it pulls. Everyone else learns of the head from
+/// those daemons, or from their own sweep of the hub. Fire-and-forget:
+/// dial failures (an offline daemon) are logged, never surfaced.
+async fn announce_to_writers_daemons(
     state: &AppState,
+    user_id: uuid::Uuid,
     vault_id: VaultId,
     head: Head,
-    manifest: &Manifest,
 ) {
-    let peer = &state.peer;
-    let self_pk = peer.id();
-    let author = *manifest.author();
-
-    for (client, share) in manifest.shares().iter() {
-        // `reach()` = where we dial for this share (the `via` host, else the
-        // client); `client` = the recipient this push is for.
-        let Some(target) = share.reach() else {
-            continue;
-        };
-        if target == self_pk || target == author {
+    let devices = match UserPeer::list_for_user(user_id, &state.db).await {
+        Ok(devices) => devices,
+        Err(e) => {
+            tracing::warn!(%vault_id, "list devices for head fan-out: {e}");
+            return;
+        }
+    };
+    for device in devices {
+        if device.peer_kind() != Some(PeerKind::Daemon) {
             continue;
         }
-        if let Err(e) = peer
+        let Some(peer_id) = device.peer_pubkey() else {
+            continue;
+        };
+        if let Err(e) = state
+            .peer
             .coord()
             .submit(Effect::AnnounceHead {
-                peer_id: target,
+                peer_id,
                 vault_id,
                 head: Box::new(head.clone()),
-                recipient: *client,
             })
             .await
         {
             tracing::warn!(
-                peer = %target.to_hex(),
+                peer = %peer_id.to_hex(),
                 vault_id = %vault_id,
                 "failed to enqueue AnnounceHead: {e}"
             );

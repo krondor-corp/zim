@@ -53,6 +53,7 @@ dev-clean: dev-kill ## Kill the dev session; wipe dev data (./data) and minio st
 .PHONY: e2e
 e2e: ## One-shot hermetic e2e run (zim-e2e crate; free ports, own data)
 	cargo build -p zim-cli --features hub,fuse
+	cargo build -p zim-hub --features dev-login
 	cargo run -q -p zim-e2e
 
 .PHONY: hub

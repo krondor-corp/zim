@@ -23,7 +23,7 @@ pub enum VaultError<L: Display + Debug> {
     #[error("blob: {0}")]
     Blob(#[from] BlobError),
     /// The manifest could not be built or opened.
-    /// `Manifest(ManifestError::NotAMember)` is how a relay (hub) learns
+    /// `Manifest(ManifestError::NotAMember)` is how a hub learns
     /// it holds the vault without being a member.
     #[error("manifest: {0}")]
     Manifest(#[from] ManifestError),

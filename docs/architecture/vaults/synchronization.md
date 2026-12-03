@@ -52,14 +52,14 @@ A pull requests the remote head and then takes one of three paths:
 - **First contact.** The peer has no log for the vault. It downloads the
   chain and tries to open the head. If it opens, the peer adopts it
   (`validate::adopt`, rule 3). If no share opens, the peer is not a member
-  and stores the chain as a relay.
+  and stores the chain without reading it.
 - **Member.** The peer downloads the lineage it is missing and judges the
   remote tip against its own head (`validate::judge`, rules 1 and 2). An
   invalid tip is dropped and never enters the log. If its own branch was cut
   by a removal, it prunes the cut entries. Then it fast-forwards, stands pat
   (its own head is already the greater), or merges on top of the remote head
   and announces the merge.
-- **Relay.** A peer that cannot open the vault appends what it is sent and
+- **Hub.** A peer that cannot open the vault appends what it is sent and
   pins the blobs. It validates only that the chain reaches the claimed
   genesis.
 
@@ -74,19 +74,19 @@ is appended: every manifest above the common ancestor must open, carry a valid
 signature, and be authored by a member of the manifest before it; a removal on
 one branch cuts the removed member's manifests from the other.
 
-The relay path cannot check authors. It must not be treated as equivalent to
-opening the vault as a member; members validate whatever a relay serves them.
+The hub path cannot check authors. It must not be treated as equivalent to
+opening the vault as a member; members validate whatever a hub serves them.
 
 ## Reconciliation
 
 Periodic reconciliation retries missed announcements and pulls from the
-roster's peers. A vault held only as a relay has no roster to read, so the
+roster's peers. A vault held without membership has no roster to read, so the
 sweep only heals its pins. The default interval is five minutes, with the first pass after
 15 seconds. This is a repair sweep, not the primary write path.
 
 ## Current Limitations
 
-- The relay path keeps only heights above its own, so a hub does not yet hold
+- The hub path keeps only heights above its own, so a hub does not yet hold
   every competing head (stage 4).
 - A hub forwards a head written by a browser only to that user's own daemons;
   other members pick it up on their next reconcile sweep.

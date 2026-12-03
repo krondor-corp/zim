@@ -3,7 +3,7 @@
 //! Locks in the hub's load-bearing flow: a peer that is listed in a
 //! vault's roster as a *sync* peer (no share, no vault secret) can
 //! still mirror the manifest chain + ciphertext blobs via the
-//! `Effect::PullFromPeer` path. The relay branch lives in
+//! `Effect::PullFromPeer` path. The hub's branch lives in
 //! `zim_peer::relay_pull` — it walks the chain by raw blob fetches
 //! and appends to the log, without ever constructing a `Vault`.
 //!

@@ -176,7 +176,7 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
     /// `blobs`, opens it with `secret_key` (trial-decrypting the
     /// shares), then loads the Fs. Fails with
     /// `VaultError::Manifest(ManifestError::NotAMember)` when no share
-    /// opens — which is how a relay (hub) learns it holds the vault
+    /// opens — which is how a hub learns it holds the vault
     /// without being a member.
     pub async fn open(
         id: VaultId,

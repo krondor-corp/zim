@@ -4,7 +4,7 @@
 //! transport (iroh bidirectional streams, HTTP, in-memory test bus):
 //!
 //! - **Head** — "what are your tips for this vault?" A member answers
-//!   with its head; a relay with every branch it holds.
+//!   with its head; a hub with every branch it holds.
 //! - **Probe** — initiator-driven bisect: "do you have any of these
 //!   `(height, link)` pairs in your log?" One round-trip handles the
 //!   common case (recent divergence ≤ 2^sample_size versions).
@@ -33,7 +33,7 @@ pub struct HeadRequest {
 /// (height, link) first. Empty if the responder doesn't know the vault.
 ///
 /// A member's log has been validated, so it normally answers with one
-/// head. A relay (a hub) cannot validate: it answers with every branch
+/// head. A hub cannot validate: it answers with every branch
 /// it was pushed, and the asker judges each one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeadReply {

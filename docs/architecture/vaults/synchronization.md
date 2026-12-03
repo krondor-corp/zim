@@ -48,7 +48,7 @@ peer other than itself. The receiver:
 3. Enqueues a pull from the sender when accepted.
 
 A pull requests the remote's tips (`HeadReply.tips`: every log entry no other
-entry names as `previous`; one for a member, one per branch for a relay) and
+entry names as `previous`; one for a member, one per branch for a hub) and
 handles each in descending order. A failure on one tip does not stop the
 others. Each tip takes one of three paths:
 
@@ -62,10 +62,10 @@ others. Each tip takes one of three paths:
   by a removal, it prunes the cut entries. Then it fast-forwards, stands pat
   (its own head is already the greater), or merges on top of the remote head
   and announces the merge.
-- **Relay.** A peer that cannot open the vault appends what it is sent and
+- **Hub.** A peer that cannot open the vault appends what it is sent and
   pins the blobs, at any height: a branch that forks below its highest entry
   is stored like any other. It checks only that a chain that reaches a
-  genesis reaches the claimed one. See [The Hub As A Blind Relay](hub.md).
+  genesis reaches the claimed one. See [The Hub](hub.md).
 
 A member that fast-forwards to a head, or adopts a vault for the first time,
 re-announces that head to its roster peers other than the one it pulled from.
@@ -96,7 +96,7 @@ sweep only heals its pins. The default interval is five minutes, with the first 
 ## Current Limitations
 
 - A merge manifest names one `previous`, so the branch that was merged in
-  stays a tip at a relay forever. Such tips are valid and lower than the head;
+  stays a tip at a hub forever. Such tips are valid and lower than the head;
   members judge them and move on.
 - A hub forwards a head written by a browser only to that user's own daemons.
   Other members get it from those daemons' re-announcement, or on their next

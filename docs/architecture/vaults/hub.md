@@ -1,4 +1,4 @@
-# The Hub As A Blind Relay
+# The Hub
 
 This is the specification for how a hub holds vaults once manifests hide their
 membership (see [Manifest Format And Validation](manifest.md)). It covers what
@@ -11,7 +11,7 @@ below follows from not pretending otherwise.
 
 ## What The Hub Is
 
-- The hub runs the same `Peer` as a daemon and takes the relay path: it walks
+- The hub runs the same `Peer` as a daemon and takes the hub path: it walks
   the plaintext `previous` links of what it is pushed, appends every manifest
   to its log and pins the blobs.
 - The hub is never a roster member. Members list it in the roster's `sync`
@@ -30,7 +30,7 @@ gateway service. It does not make the hub a member or a validator.
 
 ## The Log Keeps Every Head
 
-The relay path used to drop any chain that was not higher than its own head.
+The hub path used to drop any chain that was not higher than its own head.
 It now appends every chain it is pushed, so the hub's log can hold several
 competing branches of one vault.
 
@@ -57,7 +57,7 @@ validated.
 A merge manifest has one `previous`. The branch that was merged in keeps a tip
 that no entry points at, so tips accumulate at the hub with every merge. They
 are valid, lower than the head, and harmless: members judge them and move on.
-A manifest that named both parents would let a relay retire the merged tip.
+A manifest that named both parents would let a hub retire the merged tip.
 **Proposed follow-up, not in this stage.**
 
 ## Read Access

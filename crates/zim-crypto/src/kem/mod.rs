@@ -66,7 +66,7 @@ impl PrivateKey {
 
 impl KemSecretKey {
     pub fn public(&self) -> KemPublicKey {
-        KemPublicKey(self.0.encapsulation_key().clone())
+        KemPublicKey(Box::new(self.0.encapsulation_key().clone()))
     }
 
     /// Recover the shared secret from `ciphertext`.
@@ -93,8 +93,12 @@ impl std::fmt::Debug for KemSecretKey {
 /// A holder's X-Wing encapsulation key: what a sharer needs to seal
 /// something to them. Always a *validated* key — construction from
 /// bytes checks the ML-KEM encoding.
+///
+/// Boxed: the decoded ML-KEM key is ~1.7 KB, and a `KemPublicKey` rides
+/// inside rosters, contact rows and wire replies. As a pointer it does
+/// not bloat every enum and struct that carries one.
 #[derive(Clone, PartialEq, Eq)]
-pub struct KemPublicKey(x_wing::EncapsulationKey);
+pub struct KemPublicKey(Box<x_wing::EncapsulationKey>);
 
 impl KemPublicKey {
     /// A fresh shared secret and the ciphertext that carries it to the
@@ -122,7 +126,7 @@ impl TryFrom<&[u8]> for KemPublicKey {
     type Error = KemError;
     fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
         x_wing::EncapsulationKey::try_from(bytes)
-            .map(Self)
+            .map(|key| Self(Box::new(key)))
             .map_err(|_| KemError::InvalidPublicKey)
     }
 }

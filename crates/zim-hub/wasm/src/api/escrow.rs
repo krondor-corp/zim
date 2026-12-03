@@ -6,7 +6,7 @@ use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::{from_json, no_body, route, Auth, HubRequest};
+use super::{from_json, no_body, route, HubRequest};
 
 /// `PUT /api/v0/escrow` — store the passphrase-wrapped device key.
 #[derive(Serialize)]
@@ -19,7 +19,6 @@ pub(super) struct PutEscrow {
 }
 impl HubRequest for PutEscrow {
     type Response = ();
-    const AUTH: Auth = Auth::Cookie;
     fn build_request(self, base: &Url, client: &Client) -> RequestBuilder {
         client.put(route(base, "/api/v0/escrow")).json(&self)
     }
@@ -32,7 +31,6 @@ impl HubRequest for PutEscrow {
 pub(super) struct GetEnrollChallenge;
 impl HubRequest for GetEnrollChallenge {
     type Response = ChallengeResponse;
-    const AUTH: Auth = Auth::Cookie;
     fn build_request(self, base: &Url, client: &Client) -> RequestBuilder {
         client.get(route(base, "/api/v0/devices/enroll-challenge"))
     }
@@ -54,7 +52,6 @@ pub(super) struct SelfEnroll {
 }
 impl HubRequest for SelfEnroll {
     type Response = ();
-    const AUTH: Auth = Auth::Cookie;
     fn build_request(self, base: &Url, client: &Client) -> RequestBuilder {
         client.post(route(base, "/api/v0/devices/self")).json(&self)
     }
@@ -67,7 +64,6 @@ impl HubRequest for SelfEnroll {
 pub(super) struct GetEscrowList;
 impl HubRequest for GetEscrowList {
     type Response = Vec<EscrowListItem>;
-    const AUTH: Auth = Auth::Cookie;
     fn build_request(self, base: &Url, client: &Client) -> RequestBuilder {
         client.get(route(base, "/api/v0/escrow/list"))
     }
@@ -82,7 +78,6 @@ pub(super) struct GetEscrow {
 }
 impl HubRequest for GetEscrow {
     type Response = EscrowBlob;
-    const AUTH: Auth = Auth::Cookie;
     fn build_request(self, base: &Url, client: &Client) -> RequestBuilder {
         let mut url = route(base, "/api/v0/escrow");
         url.query_pairs_mut().append_pair("did", &self.did);

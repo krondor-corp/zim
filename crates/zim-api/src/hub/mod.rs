@@ -27,6 +27,10 @@ pub mod resolver;
 pub mod vault;
 pub mod vaults;
 mod wire;
+// The web key's client over the vault and account routes. Same speakers
+// as `vault`, plus the e2e harness.
+#[cfg(feature = "vault")]
+pub mod web_key;
 
 #[cfg(feature = "admin")]
 pub use admin::{AdminActionRequest, AdminUser, AdminUsers, AdminUsersRequest};

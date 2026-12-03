@@ -78,9 +78,33 @@ impl<'a> std::future::IntoFuture for UserFixture<'a> {
 /// Enroll a fresh browser web key for `user`; returns its public key
 /// (what a vault manifest lists as a shareholder).
 pub async fn enroll_web_key(db: &Database, user: &User) -> PublicKey {
-    let key = PrivateKey::generate().public();
-    UserPeer::create(user.id(), &key, None, PeerKind::Web, db)
-        .await
-        .expect("enroll web key");
-    key
+    let key = PrivateKey::generate();
+    UserPeer::create(
+        user.id(),
+        &key.public(),
+        &key.signed_kem_key(),
+        None,
+        PeerKind::Web,
+        db,
+    )
+    .await
+    .expect("enroll web key");
+    key.public()
+}
+
+/// Enroll a fresh daemon for `user`; returns its public key (what the
+/// hub sees as the sender of that daemon's pushes).
+pub async fn enroll_daemon(db: &Database, user: &User) -> PublicKey {
+    let key = PrivateKey::generate();
+    UserPeer::create(
+        user.id(),
+        &key.public(),
+        &key.signed_kem_key(),
+        None,
+        PeerKind::Daemon,
+        db,
+    )
+    .await
+    .expect("enroll daemon");
+    key.public()
 }

@@ -26,7 +26,7 @@
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
-use zim_crypto::{PrivateKey, PublicKey};
+use zim_crypto::{KemPublicKey, PrivateKey, PublicKey};
 
 use crate::blobs::BlobsProvider;
 use crate::iroh::{Downloader, Endpoint, Shuffled};
@@ -39,8 +39,8 @@ use crate::accept::{AcceptPolicy, IncomingSync};
 use crate::chain;
 use crate::effect::Effect;
 use crate::messages::{
-    Ack, AncestorReply, AncestorRequest, HeadAdvanced, HeadReply, HeadRequest, PingRequest,
-    PongReply, ProbeReply, ProbeRequest,
+    Ack, AncestorReply, AncestorRequest, HeadAdvanced, HeadReply, HeadRequest, KemKeyReply,
+    KemKeyRequest, PingRequest, PongReply, ProbeReply, ProbeRequest,
 };
 use crate::wire_protocol::PeerSender;
 use crate::Vault;
@@ -366,6 +366,22 @@ where
             version: self.info.version.clone(),
             uptime_secs: self.info.started_at.elapsed().as_secs(),
         }
+    }
+
+    /// Reply to `KemKey`: our X-Wing public key, signed by our identity.
+    /// Public material — anyone who can dial us may ask.
+    pub async fn handle_kem_key(&self, _sender: PublicKey, _req: KemKeyRequest) -> KemKeyReply {
+        KemKeyReply {
+            key: self.secret.signed_kem_key(),
+        }
+    }
+
+    /// Ask `peer` for its X-Wing public key and check that the identity
+    /// we dialed signed it. The result is safe to seal a share to (and
+    /// to cache — see [`PeerStore::set_kem_pk`](crate::PeerStore::set_kem_pk)).
+    pub async fn fetch_kem_key(&self, peer: PublicKey) -> anyhow::Result<KemPublicKey> {
+        let reply = self.peer_sender.send_kem_key(peer, KemKeyRequest).await?;
+        Ok(reply.key.verify(&peer)?.clone())
     }
 
     pub async fn handle_ancestor(&self, _sender: PublicKey, req: AncestorRequest) -> AncestorReply {
@@ -1089,6 +1105,7 @@ pub enum SentMessage {
     Ancestor(PublicKey, AncestorRequest),
     HeadAdvanced(PublicKey, HeadAdvanced),
     Ping(PublicKey, PingRequest),
+    KemKey(PublicKey, KemKeyRequest),
 }
 
 #[async_trait::async_trait]
@@ -1152,5 +1169,17 @@ impl PeerSender for MemoryPeerSender {
             version: "memory-sender".into(),
             uptime_secs: 0,
         })
+    }
+    async fn send_kem_key(
+        &self,
+        peer_id: PublicKey,
+        req: KemKeyRequest,
+    ) -> anyhow::Result<KemKeyReply> {
+        self.sent
+            .write()
+            .await
+            .push(SentMessage::KemKey(peer_id, req));
+        // The recorder holds no peer's secret, so it cannot sign for one.
+        Err(anyhow::anyhow!("memory sender holds no peer keys"))
     }
 }

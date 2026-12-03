@@ -22,7 +22,7 @@ pub use headers::AddHeaders;
 use zim_core::fs::{AbsPath, EntryKind};
 use zim_core::linked_data::Link;
 use zim_core::vault::VaultId;
-use zim_crypto::PublicKey;
+use zim_crypto::{PublicKey, SignedKemKey};
 use zim_did::Did;
 
 use url::Url;
@@ -56,6 +56,9 @@ pub struct BootInfo {
     pub home: PathBuf,
     /// This device's identity — the same key the CLI shows.
     pub peer_id: PublicKey,
+    /// This device's X-Wing key, signed by `peer_id` — what vault
+    /// shares for it are sealed to.
+    pub kem_key: SignedKemKey,
     pub port: u16,
     /// A hub session is already on disk.
     pub hub_linked: bool,

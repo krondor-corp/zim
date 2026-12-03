@@ -3,15 +3,17 @@ use zim_crypto::PrivateKey;
 
 use super::*;
 
-fn key() -> PublicKey {
-    PrivateKey::generate().public()
+/// A device's identity key and the KEM key it signed, as the hub sends them.
+fn key() -> (PublicKey, String) {
+    let secret = PrivateKey::generate();
+    (secret.public(), secret.signed_kem_key().to_string())
 }
 
 #[test]
 fn alice_sees_her_web_key_as_web_kind() {
-    let k = key();
+    let (k, kem) = key();
     let wire = json!({
-        "pubkey": k.to_hex(),
+        "pubkey": k.to_hex(), "kem_key": kem,
         "did": Did::from_key(&k).to_string(),
         "label": null,
         "kind": "web",
@@ -28,11 +30,12 @@ fn alice_sees_her_web_key_as_web_kind() {
 
 #[test]
 fn bobs_daemon_round_trips_byte_for_byte() {
-    let k = key();
+    let (k, kem) = key();
     let wire = format!(
-        r#"{{"pubkey":"{}","did":"{}","label":"laptop","kind":"daemon","created_at":"2026-01-02T03:04:05Z"}}"#,
+        r#"{{"pubkey":"{}","did":"{}","kem_key":"{}","label":"laptop","kind":"daemon","created_at":"2026-01-02T03:04:05Z"}}"#,
         k.to_hex(),
-        Did::from_key(&k)
+        Did::from_key(&k),
+        kem
     );
 
     let d: Device = serde_json::from_str(&wire).unwrap();
@@ -44,11 +47,10 @@ fn bobs_daemon_round_trips_byte_for_byte() {
 
 #[test]
 fn an_older_hub_without_device_dids_still_parses() {
-    let k = key();
+    let (k, kem) = key();
     // Empty did, and the field missing entirely, are both "no did".
-    let empty =
-        json!({"pubkey": k.to_hex(), "did": "", "label": null, "kind": "daemon", "created_at": ""});
-    let missing = json!({"pubkey": k.to_hex(), "label": null, "kind": "daemon"});
+    let empty = json!({"pubkey": k.to_hex(), "kem_key": kem, "did": "", "label": null, "kind": "daemon", "created_at": ""});
+    let missing = json!({"pubkey": k.to_hex(), "kem_key": kem, "label": null, "kind": "daemon"});
 
     let a: Device = serde_json::from_value(empty.clone()).unwrap();
     let b: Device = serde_json::from_value(missing).unwrap();
@@ -64,8 +66,9 @@ fn an_older_hub_without_device_dids_still_parses() {
 
 #[test]
 fn a_device_with_a_bad_pubkey_or_kind_is_rejected() {
-    let bad_key = json!({"pubkey": "nope", "label": null, "kind": "web"});
-    let bad_kind = json!({"pubkey": key().to_hex(), "label": null, "kind": "toaster"});
+    let bad_key = json!({"pubkey": "nope", "kem_key": key().1, "label": null, "kind": "web"});
+    let bad_kind =
+        json!({"pubkey": key().0.to_hex(), "kem_key": key().1, "label": null, "kind": "toaster"});
 
     assert!(serde_json::from_value::<Device>(bad_key).is_err());
     assert!(serde_json::from_value::<Device>(bad_kind).is_err());
@@ -73,10 +76,11 @@ fn a_device_with_a_bad_pubkey_or_kind_is_rejected() {
 
 #[test]
 fn an_unlabeled_device_is_nicked_by_its_key() {
-    let k = key();
-    let mut d: Device =
-        serde_json::from_value(json!({"pubkey": k.to_hex(), "label": null, "kind": "daemon"}))
-            .unwrap();
+    let (k, kem) = key();
+    let mut d: Device = serde_json::from_value(
+        json!({"pubkey": k.to_hex(), "kem_key": kem, "label": null, "kind": "daemon"}),
+    )
+    .unwrap();
     assert_eq!(d.nick(), format!("hub-{}", &k.to_hex()[..8]));
 
     d.label = Some("  desk  ".into());

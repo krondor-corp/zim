@@ -2,8 +2,10 @@
 //!
 //! **Deliberately minimal, and NOT a claim of W3C DID Core
 //! conformance.** Zim uses a DID document for exactly one thing:
-//! *identifier → current key list*. We keep the spec's field names
-//! (`verificationMethod`, `publicKeyMultibase`) so the shape stays
+//! *identifier → current key list* — the Ed25519 identity keys
+//! (`verificationMethod`) and, for each, the post-quantum key to seal
+//! vault shares to (`keyAgreement`). We keep the spec's field names
+//! (`verificationMethod`, `publicKeyMultibase`, `keyAgreement`) so the shape stays
 //! recognizable, but we neither emit nor honor the spec's semantic
 //! surface — no `controller` (delegation), no `type` (suite
 //! conformance), no `authentication`/`assertionMethod` (verification
@@ -16,13 +18,13 @@
 //! [`DidResolver`]: crate::DidResolver
 
 use serde::{Deserialize, Serialize};
-use zim_crypto::PublicKey;
+use zim_crypto::{KemPublicKey, PublicKey, SignedKemKey};
 
 use crate::did_key::did_key_decode;
 
 /// Resolved DID document: the identifier + its current keys. Every
 /// other document-level key is ignored on parse and never emitted.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DidDocument {
     /// The document's canonical DID. Should equal the URL the caller
     /// resolved; mismatch is a useful sanity check the resolver can
@@ -31,6 +33,44 @@ pub struct DidDocument {
 
     #[serde(rename = "verificationMethod", default)]
     pub verification_method: Vec<VerificationMethod>,
+
+    /// One X-Wing KEM key per identity key above — what a sharer seals
+    /// a vault share to. Each entry is signed by the identity key it
+    /// belongs to, so it is only ever used via [`Self::kem_key_for`].
+    #[serde(
+        rename = "keyAgreement",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub key_agreement: Vec<KeyAgreement>,
+}
+
+impl DidDocument {
+    /// The KEM key to seal to for the identity key `owner`, if the
+    /// document carries one that `owner` signed. An entry whose
+    /// signature does not verify is ignored — the host cannot swap in a
+    /// KEM key for an identity key it does not hold.
+    ///
+    /// The signature is Ed25519, i.e. classical: forging it is an
+    /// *active* attack at share time, not harvest-now-decrypt-later.
+    pub fn kem_key_for(&self, owner: &PublicKey) -> Option<KemPublicKey> {
+        self.key_agreement
+            .iter()
+            .find_map(|ka| ka.signed_kem_key.verify(owner).ok().cloned())
+    }
+}
+
+/// One KEM key, bound to an identity key by that key's signature.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyAgreement {
+    /// e.g. `"did:web:hub.example.com#kem-0"` — a display handle.
+    #[serde(default)]
+    pub id: String,
+
+    /// The X-Wing public key and its owner's signature over it (see
+    /// [`SignedKemKey`]); unpadded base64url.
+    #[serde(rename = "signedKemKey")]
+    pub signed_kem_key: SignedKemKey,
 }
 
 /// One key. Just a human-addressable name and the key material —
@@ -94,6 +134,49 @@ mod tests {
         }"##;
         let doc: DidDocument = serde_json::from_str(body).unwrap();
         assert!(doc.verification_method[0].pubkey().is_ok());
+    }
+
+    #[test]
+    fn alice_finds_bobs_kem_key_in_his_document_and_ignores_mallorys() {
+        use crate::did_key::did_key_encode;
+        use zim_crypto::PrivateKey;
+
+        let bob = PrivateKey::generate();
+        let mallory = PrivateKey::generate();
+
+        // The host serves Bob's identity key, but Mallory (on the host)
+        // lists HER KEM key first, hoping shares get sealed to it.
+        let doc = DidDocument {
+            id: "did:web:hub.example.com:u:bob".into(),
+            verification_method: vec![VerificationMethod {
+                id: "#key-0".into(),
+                public_key_multibase: did_key_encode(&bob.public()),
+            }],
+            key_agreement: vec![
+                KeyAgreement {
+                    id: "#kem-0".into(),
+                    signed_kem_key: mallory.signed_kem_key(),
+                },
+                KeyAgreement {
+                    id: "#kem-1".into(),
+                    signed_kem_key: bob.signed_kem_key(),
+                },
+            ],
+        };
+
+        // Alice asks for the KEM key of Bob's identity: only the entry
+        // Bob signed qualifies.
+        assert_eq!(doc.kem_key_for(&bob.public()), Some(bob.kem().public()));
+
+        // The document round-trips through JSON with the spec's name.
+        let json = serde_json::to_string(&doc).unwrap();
+        assert!(json.contains("\"keyAgreement\""));
+        let back: DidDocument = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.kem_key_for(&bob.public()), Some(bob.kem().public()));
+
+        // A device with no published KEM key has nothing to seal to.
+        let carol = PrivateKey::generate();
+        assert_eq!(doc.kem_key_for(&carol.public()), None);
     }
 
     #[test]

@@ -13,6 +13,34 @@ Vault authorization ultimately belongs to device keys.
 Sharing to an account DID resolves its current roster and grants access to each
 resolved device key. The account name itself is not a decryption key.
 
+## Key Agreement Keys
+
+Every device holds one 32-byte seed. Its Ed25519 identity key is that seed;
+its post-quantum key agreement key (X-Wing: X25519 combined with ML-KEM-768)
+is derived from the same seed, so nothing extra is stored or escrowed. The
+account's web key is one seed shared by every browser and the iOS app.
+
+The key agreement public key cannot be derived from the identity public key,
+so it is distributed, always signed by the identity key it belongs to:
+
+- **Hub enrollment** registers it. The hub checks the signature, stores it,
+  and publishes it in the account's `did:web` document under `keyAgreement`
+  and in the device roster. The hub's own document lists the hub's key.
+- **Daemons** ask each other for it over the peer connection and cache the
+  answer with the contact. A contact can also be added with the key attached.
+- **`did:web` resolution** returns each device's identity key paired with its
+  key agreement key. An entry not signed by its device is ignored.
+
+Whoever seals to a key agreement key first verifies that signature against the
+identity they meant to share with. The hub relays keys; it cannot substitute
+one for a device key it does not hold.
+
+That signature is Ed25519, so the binding is classical. An adversary able to
+forge Ed25519 signatures could substitute a key agreement key, but only as an
+active attack at the moment a vault is shared. It does not let anyone decrypt
+recorded traffic or stored data later. This is accepted until peer identities
+themselves are post-quantum.
+
 ## Enrollment And Sharing
 
 Hub enrollment proves that a device belongs to an authenticated account. Vault

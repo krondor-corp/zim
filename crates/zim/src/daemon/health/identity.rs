@@ -1,4 +1,6 @@
-//! `GET /_status/identity` — the peer's public key.
+//! `GET /_status/identity` — the peer's public keys: its Ed25519
+//! identity and the X-Wing KEM key (signed by that identity) that vault
+//! shares for it are sealed to.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -17,6 +19,10 @@ pub struct IdentityRequest {}
 pub struct IdentityResponse {
     /// Hex-encoded Ed25519 public key.
     pub node_id: String,
+    /// This peer's X-Wing public key signed by `node_id` — the text
+    /// form of `zim_crypto::SignedKemKey`. Hand it to whoever needs to
+    /// share with this peer without dialing it first.
+    pub kem_key: String,
 }
 
 impl ApiRequest for IdentityRequest {
@@ -29,5 +35,6 @@ impl ApiRequest for IdentityRequest {
 #[tracing::instrument(skip(state))]
 pub async fn handler(State(state): State<ServiceState>) -> Response {
     let node_id = state.peer().id().to_hex();
-    (StatusCode::OK, Json(IdentityResponse { node_id })).into_response()
+    let kem_key = state.peer().secret().signed_kem_key().to_string();
+    (StatusCode::OK, Json(IdentityResponse { node_id, kem_key })).into_response()
 }

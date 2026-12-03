@@ -30,12 +30,19 @@ pub struct Add {
     /// vault.
     #[arg(long)]
     pub trust: bool,
+    /// The peer's signed KEM key (the `kem_key` its
+    /// `/_status/identity` reports), if you were given one. Without it
+    /// the daemon asks the peer directly.
+    #[arg(long)]
+    pub kem_key: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
 pub struct AddOutput {
     pub nick: String,
     pub did: String,
+    /// Whether the peer's KEM key is cached (shareable while offline).
+    pub kem_key_known: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -44,6 +51,8 @@ pub enum AddError {
     Context(#[from] ContextError),
     #[error(transparent)]
     Api(#[from] ApiError),
+    #[error("invalid --kem-key: {0}")]
+    KemKey(#[from] zim_crypto::KemError),
 }
 
 #[async_trait]
@@ -59,6 +68,7 @@ impl Op for Add {
     async fn run(&self, ctx: ApiContext) -> Result<Self::Output, Self::Error> {
         // resolve_peer handles the bare-hex → did:key promotion.
         let did = ctx.client.resolve_peer(&self.did).await?;
+        let kem_key = self.kem_key.as_deref().map(str::parse).transpose()?;
         let r = ctx
             .client
             .call(AddRequest {
@@ -66,11 +76,13 @@ impl Op for Add {
                 did,
                 trusted: self.trust,
                 notes: self.notes.clone(),
+                kem_key,
             })
             .await?;
         Ok(AddOutput {
             nick: r.nick,
             did: r.did,
+            kem_key_known: r.kem_key_known,
         })
     }
 }
@@ -82,6 +94,16 @@ impl fmt::Display for AddOutput {
             "{} → {}",
             ui::success("added", &self.nick),
             ui::dim(&self.did)
-        )
+        )?;
+        if !self.kem_key_known && self.did.starts_with("did:key:") {
+            write!(
+                f,
+                "\n  {}",
+                ui::dim(
+                    "KEM key not fetched yet (peer unreachable) — it is fetched when you share"
+                )
+            )?;
+        }
+        Ok(())
     }
 }

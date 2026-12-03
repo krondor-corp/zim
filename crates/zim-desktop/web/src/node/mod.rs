@@ -40,6 +40,7 @@ pub fn this_device() -> Option<Device> {
     let b = boot_info()?;
     Some(Device {
         pubkey: b.peer_id,
+        kem_key: b.kem_key,
         did: Some(Did::from_key(&b.peer_id)),
         label: Some("this device".into()),
         kind: DeviceKind::Daemon,

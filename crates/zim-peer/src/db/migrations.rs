@@ -35,5 +35,12 @@ pub(crate) fn migrations() -> Migrations<'static> {
         // dial the browser. `hub peers sync` stamps it from each device's
         // `kind`.
         M::up("ALTER TABLE contacts ADD COLUMN via TEXT;"),
+        // A contact's X-Wing public key (raw 1216 bytes), cached once it
+        // has been verified against the contact's Ed25519 identity —
+        // fetched from the peer over the wire, taken from the hub's
+        // device roster, or pasted with the contact. NULL until known;
+        // only meaningful for a `did:key` contact (an account DID names
+        // several devices, each with its own key in the DID document).
+        M::up("ALTER TABLE contacts ADD COLUMN kem_pk BLOB;"),
     ])
 }

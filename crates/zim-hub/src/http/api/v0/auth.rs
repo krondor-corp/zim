@@ -130,6 +130,22 @@ async fn device_code_poll(
         return (StatusCode::UNAUTHORIZED, "signature does not verify").into_response();
     }
 
+    // The KEM key rides the same poll and must be signed by the same
+    // device key (see `devices::self_enroll`).
+    let kem_key = match body
+        .kem_key
+        .as_deref()
+        .map(str::parse::<zim_crypto::SignedKemKey>)
+    {
+        Some(Ok(k)) if k.verify(&pubkey).is_ok() => k,
+        Some(Ok(_)) => {
+            return (StatusCode::UNAUTHORIZED, "kem_key is not signed by pubkey").into_response()
+        }
+        Some(Err(_)) | None => {
+            return (StatusCode::BAD_REQUEST, "missing or invalid kem_key").into_response()
+        }
+    };
+
     // Idempotent enrollment. If THIS user already owns this pubkey
     // (rare: re-poll after the grant was already consumed but the
     // first response was lost in flight), treat as success. The PK
@@ -153,7 +169,16 @@ async fn device_code_poll(
 
     let label = grant.label().trim();
     let label = (!label.is_empty()).then_some(label);
-    match UserPeer::create(user_id, &pubkey, label, PeerKind::Daemon, &state.db).await {
+    match UserPeer::create(
+        user_id,
+        &pubkey,
+        &kem_key,
+        label,
+        PeerKind::Daemon,
+        &state.db,
+    )
+    .await
+    {
         Ok(_) => {}
         Err(sqlx::Error::Database(e)) if e.message().contains("UNIQUE constraint failed") => {
             // Pubkey is claimed by a different user. Don't leak who.

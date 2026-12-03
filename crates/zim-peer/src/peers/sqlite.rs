@@ -9,6 +9,7 @@
 
 use async_trait::async_trait;
 use rusqlite::{params, OptionalExtension};
+use zim_crypto::KemPublicKey;
 use zim_did::Did;
 
 use std::path::Path;
@@ -68,7 +69,9 @@ impl SqlitePeerStore {
                  did = excluded.did,
                  trusted = excluded.trusted,
                  notes = COALESCE(excluded.notes, contacts.notes),
-                 via = excluded.via",
+                 via = excluded.via,
+                 kem_pk = CASE WHEN contacts.did = excluded.did
+                               THEN contacts.kem_pk ELSE NULL END",
             params![nick, did, trusted, now, notes, via],
         )
         .map_err(backend)?;
@@ -78,23 +81,26 @@ impl SqlitePeerStore {
 
 /// Columns selected for every contact, in order — kept in one place so
 /// the row mapper and the three `SELECT`s can't drift.
-const COLS: &str = "nick, did, trusted, added_at, notes, via";
+const COLS: &str = "nick, did, trusted, added_at, notes, via, kem_pk";
 
 /// A raw contact row in `COLS` order: `(nick, did, trusted, added_at,
-/// notes, via)`. Fed to [`row_to_entry`].
-type ContactRow = (String, String, bool, i64, Option<String>, Option<String>);
+/// notes, via, kem_pk)`. Fed to [`row_to_entry`].
+type ContactRow = (
+    String,
+    String,
+    bool,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<Vec<u8>>,
+);
 
-/// Map a `(nick, did, trusted, added_at, notes, via)` row into a
+/// Map a `(nick, did, trusted, added_at, notes, via, kem_pk)` row into a
 /// [`PeerEntry`], parsing the stored DID strings back into
 /// [`Identity`]s. A row whose DID/via no longer parses is a corrupt
 /// write, surfaced as a backend error rather than silently skipped.
 fn row_to_entry(
-    nick: String,
-    did: String,
-    trusted: bool,
-    added_at: i64,
-    notes: Option<String>,
-    via: Option<String>,
+    (nick, did, trusted, added_at, notes, via, kem_pk): ContactRow,
 ) -> Result<PeerEntry, StoreError> {
     let parse = |s: &str| -> Result<Did, StoreError> {
         Did::parse(s).map_err(|e| {
@@ -105,10 +111,20 @@ fn row_to_entry(
     };
     let identity = parse(&did)?;
     let via = via.as_deref().map(parse).transpose()?;
+    let kem_pk = kem_pk
+        .as_deref()
+        .map(KemPublicKey::try_from)
+        .transpose()
+        .map_err(|e| {
+            PeerStoreError::Backend(DatabaseError::Deserialize(anyhow::anyhow!(
+                "contact `{nick}` has a corrupt KEM key: {e}"
+            )))
+        })?;
     Ok(PeerEntry {
         nick,
         identity,
         via,
+        kem_pk,
         trusted,
         added_at,
         notes,
@@ -125,6 +141,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContactRow> {
         row.get(3)?,
         row.get(4)?,
         row.get(5)?,
+        row.get(6)?,
     ))
 }
 
@@ -142,11 +159,7 @@ impl PeerStore for SqlitePeerStore {
             .map_err(backend)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(backend)?;
-        rows.into_iter()
-            .map(|(nick, did, trusted, added_at, notes, via)| {
-                row_to_entry(nick, did, trusted, added_at, notes, via)
-            })
-            .collect()
+        rows.into_iter().map(row_to_entry).collect()
     }
 
     async fn get(&self, nick: &str) -> Result<Option<PeerEntry>, StoreError> {
@@ -159,12 +172,7 @@ impl PeerStore for SqlitePeerStore {
             )
             .optional()
             .map_err(backend)?;
-        match row {
-            Some((nick, did, trusted, added_at, notes, via)) => Ok(Some(row_to_entry(
-                nick, did, trusted, added_at, notes, via,
-            )?)),
-            None => Ok(None),
-        }
+        row.map(row_to_entry).transpose()
     }
 
     async fn upsert(
@@ -177,6 +185,20 @@ impl PeerStore for SqlitePeerStore {
         // Direct contact (no relay). For a hosted (browser) contact, the
         // caller uses [`Self::upsert_via`] to stamp the hub.
         self.upsert_via(nick, identity, None, trusted, notes).await
+    }
+
+    async fn set_kem_pk(&self, identity: &Did, kem_pk: &KemPublicKey) -> Result<(), StoreError> {
+        let conn = self.db.conn();
+        let changed = conn
+            .execute(
+                "UPDATE contacts SET kem_pk = ?1 WHERE did = ?2",
+                params![kem_pk.to_bytes().as_slice(), identity.to_string()],
+            )
+            .map_err(backend)?;
+        if changed == 0 {
+            return Err(PeerStoreError::NotFound(identity.to_string()));
+        }
+        Ok(())
     }
 
     async fn remove(&self, nick: &str) -> Result<PeerEntry, StoreError> {
@@ -216,11 +238,7 @@ impl PeerStore for SqlitePeerStore {
             .map_err(backend)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(backend)?;
-        rows.into_iter()
-            .map(|(nick, did, trusted, added_at, notes, via)| {
-                row_to_entry(nick, did, trusted, added_at, notes, via)
-            })
-            .collect()
+        rows.into_iter().map(row_to_entry).collect()
     }
 }
 
@@ -286,6 +304,47 @@ mod tests {
         let trusted = store.list_trusted().await.unwrap();
         let b = trusted.iter().find(|e| e.nick == "browser").unwrap();
         assert_eq!(b.via.as_ref(), Some(&hub));
+    }
+
+    #[tokio::test]
+    async fn alice_caches_bobs_kem_key_and_it_follows_his_identity_not_his_nick() {
+        let store = SqlitePeerStore::in_memory().unwrap();
+        let bob = zim_crypto::PrivateKey::generate();
+        let bob_did = Did::from_key(&bob.public());
+
+        // Alice adds Bob; she has not learned his KEM key yet.
+        store
+            .upsert("bob", bob_did.clone(), false, None)
+            .await
+            .unwrap();
+        assert_eq!(store.get("bob").await.unwrap().unwrap().kem_pk, None);
+
+        // She fetches and verifies it, then caches it.
+        let kem_pk = bob.kem().public();
+        store.set_kem_pk(&bob_did, &kem_pk).await.unwrap();
+        assert_eq!(
+            store.get("bob").await.unwrap().unwrap().kem_pk,
+            Some(kem_pk.clone())
+        );
+
+        // Re-adding the same Bob (e.g. to trust him) keeps the cached key…
+        store
+            .upsert("bob", bob_did.clone(), true, None)
+            .await
+            .unwrap();
+        let trusted = store.list_trusted().await.unwrap();
+        assert_eq!(trusted[0].kem_pk, Some(kem_pk));
+
+        // …but pointing the nick at a different identity drops it: the
+        // key was Bob's, not the nick's.
+        store.upsert("bob", did_key(), true, None).await.unwrap();
+        assert_eq!(store.get("bob").await.unwrap().unwrap().kem_pk, None);
+
+        // And a key for someone Alice never added has nowhere to go.
+        assert!(matches!(
+            store.set_kem_pk(&did_key(), &bob.kem().public()).await,
+            Err(PeerStoreError::NotFound(_))
+        ));
     }
 
     #[tokio::test]

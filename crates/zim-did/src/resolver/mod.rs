@@ -20,7 +20,7 @@ pub mod memory;
 pub use memory::StaticResolver;
 
 use async_trait::async_trait;
-use zim_crypto::PublicKey;
+use zim_crypto::{KemPublicKey, PublicKey};
 
 use crate::did::{Did, DidMethod};
 use crate::document::DidDocument;
@@ -101,8 +101,13 @@ pub async fn resolve_pubkey<R: DidResolver + ?Sized>(
 ///   gets it), but sync dials the **host**, never the client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reach {
-    /// Seal target — the verification-method key the secret is sealed to.
+    /// The client's Ed25519 identity — who the share is *for*.
     pub client: PublicKey,
+    /// The X-Wing key to seal the share to, when the resolved document
+    /// publishes one signed by `client`. Always `None` for `did:key`:
+    /// a bare key names no document, so the caller fetches the KEM key
+    /// from the peer itself (or its contacts cache).
+    pub kem: Option<KemPublicKey>,
     /// Dial/ping target. `None` for a directly-dialable `did:key`;
     /// `Some((host_did, host_key))` for a hosted `did:web`.
     pub via: Option<(Did, PublicKey)>,
@@ -129,6 +134,7 @@ pub async fn resolve_reaches<R: DidResolver + ?Sized>(
             client: did.pubkey().ok_or_else(|| {
                 ResolveError::InvalidDocument(format!("undecodable did:key {did}"))
             })?,
+            kem: None,
             via: None,
         }]),
         DidMethod::Web => {
@@ -153,6 +159,7 @@ pub async fn resolve_reaches<R: DidResolver + ?Sized>(
             Ok(clients
                 .into_iter()
                 .map(|client| Reach {
+                    kem: doc.kem_key_for(&client),
                     client,
                     via: via.clone(),
                 })
@@ -293,7 +300,8 @@ mod tests {
         };
 
         let host_key = zim_crypto::PrivateKey::generate().public();
-        let dev1 = zim_crypto::PrivateKey::generate().public();
+        let dev1_secret = zim_crypto::PrivateKey::generate();
+        let dev1 = dev1_secret.public();
         let dev2 = zim_crypto::PrivateKey::generate().public();
 
         let mut docs = HashMap::new();
@@ -302,6 +310,7 @@ mod tests {
             DidDocument {
                 id: "did:web:hub.example.com".into(),
                 verification_method: vec![vm(&host_key, "did:web:hub.example.com")],
+                key_agreement: vec![],
             },
         );
         docs.insert(
@@ -312,6 +321,11 @@ mod tests {
                     vm(&dev1, "did:web:hub.example.com:u:alice"),
                     vm(&dev2, "did:web:hub.example.com:u:alice"),
                 ],
+                // Only dev1 has published a KEM key so far.
+                key_agreement: vec![crate::document::KeyAgreement {
+                    id: "did:web:hub.example.com:u:alice#kem-0".into(),
+                    signed_kem_key: dev1_secret.signed_kem_key(),
+                }],
             },
         );
         let r = StaticResolver::new(docs);
@@ -323,6 +337,14 @@ mod tests {
         assert_eq!(reaches.len(), 2);
         let clients: Vec<_> = reaches.iter().map(|r| r.client).collect();
         assert!(clients.contains(&dev1) && clients.contains(&dev2));
+        // …paired with the KEM key that device signed, if it published one…
+        for reach in &reaches {
+            if reach.client == dev1 {
+                assert_eq!(reach.kem, Some(dev1_secret.kem().public()));
+            } else {
+                assert_eq!(reach.kem, None);
+            }
+        }
         // …and every one dials the same host (never the client).
         for reach in &reaches {
             let (host_did, hk) = reach.via.as_ref().expect("hosted device → via Some");

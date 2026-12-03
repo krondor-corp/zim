@@ -141,6 +141,13 @@ The hub removes log entries only. It does not delete blobs. A pruned branch
 may share blobs with a valid one, and the web key's trust anchor may sit on an
 entry someone else pruned; with the blobs kept, both still resolve.
 
+The hub keeps no record of what it pruned. A daemon that still holds a pruned
+branch announces it again on its next reconcile sweep, and the hub takes it
+back like any other push. That is what heals a wrongly pruned head (below); it
+also means a removed member's daemon can keep putting its fork back, and each
+web key that opens the vault prunes it again. Remembering prunes would stop
+that and would also stop the healing, so the hub does neither.
+
 **Follow-up, out of scope for this stack:** reclaiming the storage of pruned
 branches. That belongs with a per-account storage quota, which decides whose
 blobs they are.

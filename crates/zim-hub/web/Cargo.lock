@@ -3358,7 +3358,6 @@ dependencies = [
  "cid",
  "derive_more",
  "futures",
- "getrandom 0.2.17",
  "hex",
  "ipld-core",
  "mime",

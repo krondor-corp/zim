@@ -1,4 +1,7 @@
-//! Manifest-chain primitives.
+//! Manifest-chain primitives: collecting and merging operation logs.
+//!
+//! Shared by the daemon (merging a diverged peer) and the web key
+//! (merging its own orphaned write).
 //!
 //! Chains are a vault concept — the version history a vault accumulates
 //! as it saves new manifests. The fs layer only knows about a single
@@ -19,10 +22,11 @@
 //! blob-walking ancestor finder here — it would always be slower than
 //! the log query.
 
-use zim_core::blobs::BlobStore;
-use zim_core::fs::{ConflictFile, Fs, FsError, Manifest, ManifestError, MergeResult, OpsLog};
-use zim_core::linked_data::{BlockEncoded, Link};
 use zim_crypto::PrivateKey;
+
+use crate::blobs::BlobStore;
+use crate::fs::{ConflictFile, Fs, FsError, Manifest, ManifestError, MergeResult, OpsLog};
+use crate::linked_data::{BlockEncoded, Link};
 
 /// Walk a manifest chain from `start_link` back toward `ancestor_link`
 /// (exclusive), decrypting each version's [`OpsLog`] with `secret_key`.
@@ -122,11 +126,11 @@ pub async fn collect_ops_since<B: BlobStore>(
 ///    each version's ops log with `target`'s private key.
 /// 2. Run the default [`ConflictFile`] resolver.
 /// 3. Replay the merged log against `target` via
-///    [`Fs::apply_ops`](zim_core::fs::Fs::apply_ops), which also
+///    [`Fs::apply_ops`](crate::fs::Fs::apply_ops), which also
 ///    folds it into `target`'s pending log.
 ///
 /// Does NOT save. The caller decides when to call
-/// [`Fs::save`](zim_core::fs::Fs::save) — for vault-level merges the
+/// [`Fs::save`](crate::fs::Fs::save) — for vault-level merges the
 /// save needs to be paired with a log append, which is
 /// [`Vault`](super::Vault)'s job.
 pub async fn merge<B: BlobStore>(

@@ -82,7 +82,7 @@ async fn head_request_returns_none_for_unknown_vault() {
             },
         )
         .await;
-    assert!(reply.head.is_none());
+    assert!(reply.tips.is_empty());
 }
 
 #[tokio::test]
@@ -97,7 +97,7 @@ async fn head_request_returns_head_when_vault_known() {
             HeadRequest { vault_id: id },
         )
         .await;
-    let head = reply.head.expect("expected a head");
+    let head = reply.tips.into_iter().next().expect("expected a head");
     assert_eq!(head.height, 3);
     assert_eq!(head.link, link(3));
 }

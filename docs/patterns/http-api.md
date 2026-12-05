@@ -450,6 +450,27 @@ periodic sweep.
 
 Authenticated. Drops the caller's grant. `204`, or `404` when there was none.
 
+### Hub Vault And Account Routes
+
+All authenticated (`RequireUser`: session cookie or a JWT signed by an
+enrolled key). Request and reply types are in `zim_api::hub::vault` and
+`zim_api::hub::account`; the client over them is `zim_api::hub::web_key`.
+Behaviour is specified in
+[The Hub](../architecture/vaults/hub.md).
+
+| Route | Purpose |
+|---|---|
+| `GET /api/v0/blob/:hash`, `PUT /api/v0/blob` | Ciphertext by hash |
+| `GET /api/v0/vaults/:vault_id/heads` | `{ "tips": [{ "link", "height" }] }`: every tip the hub holds. `404` when it holds nothing |
+| `POST /api/v0/vaults/:vault_id/head` | `{ "manifest_hash" }`: store an uploaded manifest as a new branch tip. Plaintext chain check only |
+| `POST /api/v0/vaults/:vault_id/prune` | `{ "links": [...] }` (at most 1024): remove these entries from the vault's log, for everyone. The hub cannot check the claim; blobs are kept |
+| `GET /api/v0/index`, `PUT /api/v0/index` | The caller's encrypted account index: `{ "version", "blob" }`; a `PUT` sends `{ "replaces", "blob" }` and gets `409` when `replaces` is stale. 1 MiB cap |
+| `POST /api/v0/inbox/:pubkey` | `{ "blob" }`: drop a sealed invite for the account whose web key is `:pubkey`. `404` unless that key is an enrolled web key; `429` at 256 pending. 4 KiB cap |
+| `GET /api/v0/inbox`, `DELETE /api/v0/inbox/:id` | List and dismiss the caller's invites |
+
+`GET /api/v0/vaults/:vault_id/head` and `GET /api/v0/vaults/:vault_id/log` no
+longer exist: the hub cannot name a head or a version.
+
 ### GET /gw/:vault_id/*path - Read a Published Vault
 
 Public. A file is served with its mime type; a folder serves its
@@ -462,10 +483,13 @@ curl http://localhost:8080/gw/<vault_id>/
 curl http://localhost:8080/gw/<vault_id>/notes/today.md
 ```
 
-A grant counts while one of its user's enrolled keys is a member in the head's
-decrypted roster. Removing any member re-seeds the root lineage, after which older grants no
-longer open the head and the vault reads as unpublished (`404`) until it is
-published again.
+The gateway resolves the head to serve among the hub's tips with the member
+validation rules, reading through the grant. A grant counts while one of its
+user's enrolled keys is a member in that head's decrypted roster. Removing any
+member re-seeds the root lineage, after which older grants no longer open the
+head and the vault reads as unpublished (`404`) until it is published again.
+Any other tip the grant cannot validate has the same effect until a member's
+web key prunes it.
 
 Every response carries `Content-Security-Policy: sandbox allow-scripts
 allow-forms allow-popups allow-downloads` and `X-Content-Type-Options:

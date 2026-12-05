@@ -8,7 +8,7 @@ mod models;
 
 use crate::db::{Database, DatabaseError};
 use models::LogEntry;
-use zim_core::vault::{VaultId, VaultLog, VaultLogError};
+use zim_core::vault::{leaf_tips, Head, VaultId, VaultLog, VaultLogError};
 
 #[derive(Debug, Clone)]
 pub struct SqliteVaultLog {
@@ -43,19 +43,17 @@ impl VaultLog for SqliteVaultLog {
         height: u64,
     ) -> Result<Vec<Link>, VaultLogError<Self::Error>> {
         let strings = LogEntry::heads(&self.db, id, height).map_err(VaultLogError::Provider)?;
-        let mut links = Vec::with_capacity(strings.len());
-        for s in strings {
-            let hash = s.parse().map_err(|_| {
-                VaultLogError::Provider(DatabaseError::Deserialize(anyhow::anyhow!(
-                    "invalid hash in log: {s}"
-                )))
-            })?;
-            // Log entries are always manifests, which are CBOR blobs: rebuild
-            // the link with the codec `put_cbor` minted, so a head read back
-            // equals the `manifest_link` that was appended.
-            links.push(Link::new(zim_core::linked_data::LD_CBOR_CODEC, hash));
+        strings.iter().map(|s| link(s)).collect()
+    }
+
+    async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
+        let rows = LogEntry::entries(&self.db, id).map_err(VaultLogError::Provider)?;
+        let mut entries = Vec::with_capacity(rows.len());
+        for (current, previous, height) in rows {
+            let previous = previous.as_deref().map(link).transpose()?;
+            entries.push((Head::new(link(&current)?, height), previous));
         }
-        Ok(links)
+        Ok(leaf_tips(&entries))
     }
 
     async fn append(
@@ -110,6 +108,19 @@ impl VaultLog for SqliteVaultLog {
     ) -> Result<(), VaultLogError<Self::Error>> {
         LogEntry::set_label(&self.db, id, &label).map_err(VaultLogError::Provider)
     }
+}
+
+/// A stored hash as the link it was appended under. Log entries are
+/// always manifests, which are CBOR blobs: rebuild the link with the
+/// codec `put_cbor` minted, so a head read back equals the
+/// `manifest_link` that was appended.
+fn link(hash: &str) -> Result<Link, VaultLogError<DatabaseError>> {
+    let hash = hash.parse().map_err(|_| {
+        VaultLogError::Provider(DatabaseError::Deserialize(anyhow::anyhow!(
+            "invalid hash in log: {hash}"
+        )))
+    })?;
+    Ok(Link::new(zim_core::linked_data::LD_CBOR_CODEC, hash))
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use parking_lot::Mutex;
 
 use zim_core::linked_data::Link;
 
-use zim_core::vault::{VaultId, VaultLog, VaultLogError};
+use zim_core::vault::{leaf_tips, Head, VaultId, VaultLog, VaultLogError};
 
 /// In-memory vault log for tests.
 #[derive(Debug, Clone, Default)]
@@ -18,6 +18,7 @@ pub struct MemoryVaultLog {
 #[derive(Debug, Clone)]
 struct Entry {
     current: Link,
+    previous: Option<Link>,
     height: u64,
 }
 
@@ -59,7 +60,7 @@ impl VaultLog for MemoryVaultLog {
         id: VaultId,
         name: String,
         current: Link,
-        _previous: Option<Link>,
+        previous: Option<Link>,
         height: u64,
     ) -> Result<(), VaultLogError<Self::Error>> {
         let mut inner = self.inner.lock();
@@ -72,9 +73,27 @@ impl VaultLog for MemoryVaultLog {
             return Err(VaultLogError::Conflict);
         }
 
-        entries.push(Entry { current, height });
+        entries.push(Entry {
+            current,
+            previous,
+            height,
+        });
         self.labels.lock().entry(id).or_insert(name);
         Ok(())
+    }
+
+    async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
+        let inner = self.inner.lock();
+        let entries: Vec<_> = inner
+            .get(&id)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|e| (Head::new(e.current.clone(), e.height), e.previous.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(leaf_tips(&entries))
     }
 
     async fn height(&self, id: VaultId) -> Result<u64, VaultLogError<Self::Error>> {
@@ -128,7 +147,6 @@ mod tests {
     }
 
     use super::*;
-    use zim_core::vault::Head;
 
     #[tokio::test]
     async fn test_memory_vault_log() {

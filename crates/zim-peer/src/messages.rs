@@ -3,8 +3,8 @@
 //! Three families, all serde-serializable so they can ride any
 //! transport (iroh bidirectional streams, HTTP, in-memory test bus):
 //!
-//! - **Head** — "what's your current head for this vault?" One field
-//!   each direction; the cheapest possible query.
+//! - **Head** — "what are your tips for this vault?" A member answers
+//!   with its head; a hub with every branch it holds.
 //! - **Probe** — initiator-driven bisect: "do you have any of these
 //!   `(height, link)` pairs in your log?" One round-trip handles the
 //!   common case (recent divergence ≤ 2^sample_size versions).
@@ -23,18 +23,22 @@ use zim_crypto::SignedKemKey;
 
 // ─── Head ───────────────────────────────────────────────────────────
 
-/// "What is your current head for vault `vault_id`?"
+/// "What are your tips for vault `vault_id`?"
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeadRequest {
     pub vault_id: VaultId,
 }
 
-/// Reply to [`HeadRequest`]. `head` is `None` if the responder doesn't
-/// know about this vault at all.
+/// Reply to [`HeadRequest`]: every tip of the responder's log, greatest
+/// (height, link) first. Empty if the responder doesn't know the vault.
+///
+/// A member's log has been validated, so it normally answers with one
+/// head. A hub cannot validate: it answers with every branch
+/// it was pushed, and the asker judges each one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeadReply {
     pub vault_id: VaultId,
-    pub head: Option<Head>,
+    pub tips: Vec<Head>,
 }
 
 // ─── Probe ──────────────────────────────────────────────────────────

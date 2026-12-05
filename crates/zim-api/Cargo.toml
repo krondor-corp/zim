@@ -42,7 +42,7 @@ admin = ["hub"]
 # `/api/v0/vaults/{id}/*` + `/api/v0/blob` — the hub's vault mirror surface
 # (head, log, blobs). Spoken by the browser wasm SDK + the hub server;
 # daemons sync over iroh, not HTTP.
-vault = ["hub"]
+vault = ["hub", "dep:anyhow", "dep:bytes"]
 
 [dependencies]
 async-trait = "0.1"
@@ -63,6 +63,9 @@ chrono = { workspace = true, optional = true }
 # wasm-safe Instant for the resolver cache (std on native). Already in-tree.
 web-time = "1"
 base64 = { version = "0.22", optional = true }
+# vault feature — the web-key stores speak `BlobStore` (`Bytes`, `anyhow`).
+anyhow = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

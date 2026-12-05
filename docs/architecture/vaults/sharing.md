@@ -52,13 +52,23 @@ Both create paths seal to the whole account:
 
 The daemon announces the genesis head to every member and sync peer.
 
+A web key has no endpoint to announce to and the hub serves no vault list, so
+the daemon also drops an invite in the web key's inbox on the hub
+(`POST /api/v0/inbox/:pubkey`): the vault id and the daemon's label, sealed
+with X-Wing to the web key. It does this at create for every web key on the
+account roster, and at `zim vault shares add` for a member whose DID resolves
+through a hub. It is best effort; a hub that does not know the recipient
+answers 404 and the share still stands. See
+[the account index and inbox](hub.md#finding-vaults-the-account-index-and-the-inbox).
+
 ## Vault Names
 
 A manifest carries no name. Each peer keeps its own label for a vault
 (`VaultLog::label`). The creator's label is the name given at create time; a
 vault that arrives by sync is labelled `vault-<first 8 hex of the id>` until
-renamed (`zim vault rename`, `POST /api/v0/vaults/:id/rename`). Labels never
-leave the peer.
+renamed (`zim vault rename`, `POST /api/v0/vaults/:id/rename`). A daemon's
+labels never leave it. A web key's labels are in its account index, which the
+hub stores encrypted to that key.
 
 ## DID Expansion
 
@@ -125,9 +135,8 @@ Inbound announcements pass through `AcceptPolicy` before a pull begins:
 Acceptance only decides whether a pull starts. A member then validates what it
 pulled before any of it enters its log.
 
-The hub's HTTP head and log routes serve any signed-in user who knows the
-vault id. The hub cannot tell members from non-members; what it serves is
-ciphertext.
+The hub's HTTP tips route serves any signed-in user who knows the vault id.
+The hub cannot tell members from non-members; what it serves is ciphertext.
 
 ## Publishing Through the Hub
 
@@ -149,6 +158,10 @@ never enters the roster:
 - A grant counts only while one of the publishing user's enrolled keys is a
   member in the head's decrypted roster. The hub checks this when the grant
   arrives (if it already holds the vault) and on every gateway request.
+- The hub's log holds every branch it was pushed, so the gateway resolves the
+  head to serve with the member validation rules, reading through the grant,
+  and fails closed on a tip it cannot validate. See
+  [Publishing](hub.md#publishing).
 
 The hub holds a published vault even when it is not on the sync list: it
 pulls it from the publisher's daemons when the grant arrives, accepts their

@@ -1,7 +1,8 @@
 //! The hub's [`Backend`]: vaults through the SDK (`WasmFs` /
 //! `WasmVersion`), with all blob crypto inside it, and the account's
-//! devices through the hub's JSON API. The vault list is the browser's
-//! own (the hub cannot tell whose a vault is, so it serves none).
+//! devices through the hub's JSON API. The vault list is the account's
+//! encrypted index (the hub cannot tell whose a vault is, so it serves
+//! none it can read).
 //!
 //! An open [`WasmFs`] needs `&mut` to refresh and save, so [`HubVault`]
 //! keeps it in a `RefCell`. Calls wait out an in-flight borrow
@@ -44,7 +45,9 @@ impl HubBackend {
 #[async_trait(?Send)]
 impl Backend for HubBackend {
     async fn vaults(&self) -> Result<Vec<VaultItem>, String> {
-        let known = WasmFs::known().map_err(|e| jserr(e.into()))?;
+        let known = WasmFs::known(&origin())
+            .await
+            .map_err(|e| jserr(e.into()))?;
         Ok(known
             .into_iter()
             .map(|(vault_id, name)| VaultItem { vault_id, name })

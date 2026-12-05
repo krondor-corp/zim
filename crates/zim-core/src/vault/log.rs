@@ -45,6 +45,26 @@ impl Display for Head {
     }
 }
 
+/// The tips of a set of log entries: every entry that no other entry
+/// names as its `previous`, greatest (height, link) first. Shared by
+/// every [`VaultLog`] that keeps whole entries.
+pub fn leaf_tips(entries: &[(Head, Option<Link>)]) -> Vec<Head> {
+    let mut tips: Vec<Head> = entries
+        .iter()
+        .filter(|(head, _)| {
+            !entries.iter().any(|(_, previous)| {
+                previous
+                    .as_ref()
+                    .is_some_and(|p| p.hash() == head.link.hash())
+            })
+        })
+        .map(|(head, _)| head.clone())
+        .collect();
+    tips.sort_by(|a, b| (b.height, &b.link).cmp(&(a.height, &a.link)));
+    tips.dedup();
+    tips
+}
+
 /// Errors that can occur when operating on a vault log.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 pub enum VaultLogError<T> {
@@ -115,6 +135,12 @@ pub trait VaultLog: Send + Sync + Debug + Clone + 'static {
         previous: Option<Link>,
         height: u64,
     ) -> Result<(), VaultLogError<Self::Error>>;
+
+    /// Every tip of the vault: each entry that no other entry names as
+    /// its `previous`, greatest (height, link) first. A member's log
+    /// normally has one; a hub's has one per branch it was pushed,
+    /// valid or not, because it cannot judge them.
+    async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>>;
 
     /// Return the greatest height that has any entries.
     async fn height(&self, id: VaultId) -> Result<u64, VaultLogError<Self::Error>>;

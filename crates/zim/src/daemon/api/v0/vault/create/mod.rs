@@ -73,6 +73,9 @@ pub async fn handler(
             .await
             .map_err(|e| CreateError::Init(e.to_string()))?;
         state.peer().announce_head(&vault, head).await;
+        // A web key on the account has no endpoint to announce to: it
+        // finds the vault through its inbox.
+        super::invite::invite(&state, vault_id, &request.name, &roster.members).await;
     }
 
     Ok((

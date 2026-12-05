@@ -25,16 +25,46 @@
 
 use std::collections::BTreeSet;
 
-use zim_crypto::{PrivateKey, PublicKey};
+use zim_crypto::{KemSecretKey, PrivateKey, PublicKey, SealedShare};
 
 use super::id::VaultId;
 use super::log::Head;
 use crate::blobs::{BlobError, BlobStore};
-use crate::fs::{Manifest, OpenManifest};
+use crate::fs::{Manifest, ManifestError, OpenManifest};
 use crate::linked_data::Link;
 
 #[cfg(test)]
 mod tests;
+
+/// Who is reading: what a manifest is opened with.
+///
+/// A member reads with its own key, which finds its share in each
+/// manifest. A hub serving a published vault reads with the detached
+/// share its publisher handed it; the same rules then apply to what
+/// that share opens.
+#[derive(Clone, Copy)]
+pub enum Reader<'a> {
+    Member(&'a PrivateKey),
+    Grant {
+        share: &'a SealedShare,
+        kem: &'a KemSecretKey,
+    },
+}
+
+impl Reader<'_> {
+    fn open(&self, manifest: &Manifest) -> Result<OpenManifest, ManifestError> {
+        match self {
+            Reader::Member(key) => manifest.open(key),
+            Reader::Grant { share, kem } => manifest.open_with_share(share, kem),
+        }
+    }
+}
+
+impl<'a> From<&'a PrivateKey> for Reader<'a> {
+    fn from(key: &'a PrivateKey) -> Self {
+        Reader::Member(key)
+    }
+}
 
 /// Why a manifest (and everything above it) is not acceptable.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -152,15 +182,16 @@ async fn parent<B: BlobStore>(
 /// (rule 1); from the first manifest that does not open, history is
 /// trusted by hash, and the plaintext chain must end at the genesis
 /// `vault_id` names.
-pub async fn adopt<B: BlobStore>(
+pub async fn adopt<'a, B: BlobStore>(
     blobs: &B,
-    key: &PrivateKey,
+    reader: impl Into<Reader<'a>>,
     vault_id: VaultId,
     tip: &Link,
 ) -> Result<Head, ValidateError> {
+    let reader = reader.into();
     let manifest = load(blobs, tip).await?;
     let head = Head::new(tip.clone(), manifest.height());
-    let mut open = Some(manifest.open(key).map_err(|_| Rejection::Unreadable)?);
+    let mut open = Some(reader.open(&manifest).map_err(|_| Rejection::Unreadable)?);
     let mut link = tip.clone();
     let mut manifest = manifest;
 
@@ -169,7 +200,7 @@ pub async fn adopt<B: BlobStore>(
         // Once one manifest does not open, nothing below it is tried:
         // that is where the reader joined.
         let below_open = match &open {
-            Some(_) => below.open(key).ok(),
+            Some(_) => reader.open(&below).ok(),
             None => None,
         };
         if let (Some(above), Some(below_open)) = (&open, &below_open) {
@@ -198,12 +229,13 @@ pub async fn adopt<B: BlobStore>(
 /// Finds the fork point, checks rule 1 along the tip's branch (cutting
 /// it back to its valid prefix), then applies rule 2 both ways.
 /// `Err(Invalid)` means nothing of the tip is usable.
-pub async fn judge<B: BlobStore>(
+pub async fn judge<'a, B: BlobStore>(
     blobs: &B,
-    key: &PrivateKey,
+    reader: impl Into<Reader<'a>>,
     anchor: &Link,
     tip: &Link,
 ) -> Result<Verdict, ValidateError> {
+    let reader = reader.into();
     let mut ours = (anchor.clone(), load(blobs, anchor).await.map_err(own)?);
     let mut theirs = (tip.clone(), load(blobs, tip).await?);
     if theirs.1.nonce() != ours.1.nonce() {
@@ -229,7 +261,7 @@ pub async fn judge<B: BlobStore>(
 
     let (fork_link, fork) = ours;
     let fork_head = Head::new(fork_link, fork.height());
-    let fork_open = match fork.open(key) {
+    let fork_open = match reader.open(&fork) {
         Ok(open) => open,
         // Nothing above the anchor: the anchor itself must open.
         Err(_) if ours_above.is_empty() => return Err(ValidateError::Anchor),
@@ -240,7 +272,7 @@ pub async fn judge<B: BlobStore>(
     let mut ours_steps = Vec::with_capacity(ours_above.len());
     let mut below = fork_open.clone();
     for (link, manifest) in &ours_above {
-        let open = manifest.open(key).map_err(|_| ValidateError::Anchor)?;
+        let open = reader.open(manifest).map_err(|_| ValidateError::Anchor)?;
         ours_steps.push(step(link, manifest, &below, &open));
         below = open;
     }
@@ -250,7 +282,9 @@ pub async fn judge<B: BlobStore>(
     let mut theirs_steps = Vec::with_capacity(theirs_above.len());
     let mut below = fork_open;
     for (link, manifest) in &theirs_above {
-        let Ok(open) = manifest.open(key) else { break };
+        let Ok(open) = reader.open(manifest) else {
+            break;
+        };
         if !below.roster.is_member(&open.author) {
             break;
         }
@@ -340,12 +374,13 @@ fn cut_removed(ours: &[Step], theirs: &[Step]) -> (usize, usize) {
 /// anywhere is invalid; when rule 2 cuts the best head instead, the
 /// tip that carries the removal takes over. The result does not depend
 /// on the order of `tips`.
-pub async fn resolve<B: BlobStore>(
+pub async fn resolve<'a, B: BlobStore>(
     blobs: &B,
-    key: &PrivateKey,
+    reader: impl Into<Reader<'a>>,
     anchor: &Link,
     tips: &[Link],
 ) -> Result<Resolution, ValidateError> {
+    let reader = reader.into();
     let anchor_height = load(blobs, anchor).await.map_err(own)?.height();
     let mut best = Head::new(anchor.clone(), anchor_height);
     let mut invalid = BTreeSet::new();
@@ -361,7 +396,7 @@ pub async fn resolve<B: BlobStore>(
             if invalid.contains(tip) || tip.hash() == best.link.hash() {
                 continue;
             }
-            let verdict = match judge(blobs, key, &best.link, tip).await {
+            let verdict = match judge(blobs, reader, &best.link, tip).await {
                 Ok(verdict) => verdict,
                 Err(ValidateError::Invalid(_)) => {
                     invalid.insert(tip.clone());

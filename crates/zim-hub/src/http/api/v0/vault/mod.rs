@@ -1,9 +1,9 @@
-//! `/api/v0/vaults/{vault_id}/...` — per-vault ciphertext + log endpoints,
-//! and the vault's public-gateway grant.
+//! `/api/v0/vaults/{vault_id}/...` — a vault's tips, head writes and
+//! prunes, and its public-gateway grant.
 
-pub mod head;
-pub mod log;
+pub mod heads;
 pub mod mirror;
+pub mod prune;
 pub mod write_head;
 
 use axum::routing::{get, post};
@@ -13,9 +13,9 @@ use crate::state::AppState;
 
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
-        .route("/:vault_id/head", get(head::handler))
+        .route("/:vault_id/heads", get(heads::handler))
         .route("/:vault_id/head", post(write_head::handler))
-        .route("/:vault_id/log", get(log::handler))
+        .route("/:vault_id/prune", post(prune::handler))
         .route(
             "/:vault_id/mirror",
             get(mirror::status::handler)

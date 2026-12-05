@@ -33,7 +33,8 @@ pub struct Add {
     /// The peer's signed KEM key (the `kem_key` its
     /// `/_status/identity` reports), if you were given one. Without it
     /// the daemon asks the peer directly.
-    #[arg(long)]
+    // The key is base64url, which can begin with `-`.
+    #[arg(long, allow_hyphen_values = true)]
     pub kem_key: Option<String>,
 }
 

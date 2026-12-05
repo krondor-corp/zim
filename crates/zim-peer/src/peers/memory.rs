@@ -58,8 +58,6 @@ impl PeerStore for MemoryPeerStore {
             PeerEntry {
                 nick: nick.to_string(),
                 identity,
-                // The in-memory store (tests) only models direct contacts.
-                via: None,
                 kem_pk,
                 trusted,
                 added_at,

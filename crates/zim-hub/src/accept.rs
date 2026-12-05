@@ -1,28 +1,22 @@
 //! Hub inbound acceptance policy.
 //!
-//! The hub is a multi-tenant relay, so its acceptance question is
-//! different from a daemon's: it can't answer "should I store this?"
-//! from the sender alone. It gates on **both** ends against its
-//! `user_peers` registry (a different "peer book" from the daemon's
-//! contacts):
+//! The hub holds ciphertext for its tenants. A push tells it who sent
+//! it and which vault it is for, and nothing else: who the vault's
+//! members are is in the encrypted roster, which the hub cannot read.
+//! So the hub gates on the **sender** alone, against its `user_peers`
+//! registry (a different "peer book" from the daemon's contacts):
 //!
-//! - **recipient ∈ hosted devices** — the push is destined for a peer
-//!   the hub relays for.
-//! - **sender ∈ controlled devices** — the pusher is a device enrolled
-//!   to the hub.
+//! - **sender ∈ enrolled devices** — the pusher is a device enrolled
+//!   to this hub, by any user.
 //!
 //! Or, for a vault published through the gateway: the sender is a device
-//! of a user who published it. The hub holds that vault for itself.
+//! of a user who published it. That is a service policy of the gateway,
+//! stated separately so it holds whatever the general rule becomes; it
+//! does not make the hub a member of the vault or a party to validation.
 //!
-//! Gating the recipient (not just the sender) is what lets same-hub
-//! cross-user sharing work — Alice's enrolled daemon pushing a share to
-//! Bob's enrolled browser is accepted because both are hosted, while a
-//! foreign internet peer pushing to a hosted browser is rejected.
-//!
-//! The check runs on **every** push (the coordinator ignores
-//! `known_vault` here), so a first-time share to a new recipient on an
-//! *existing* vault is still seen — that arrives as an advance, not a
-//! new vault.
+//! Accepting a push means storing what it leads to. The hub never
+//! judges a chain — it keeps no per-vault list of members or of peers
+//! to forward to, and leaves validity to members.
 
 use async_trait::async_trait;
 use zim_crypto::PublicKey;
@@ -55,8 +49,7 @@ impl HubAcceptPolicy {
 
 impl HubAcceptPolicy {
     /// Whether the sender's owner published this vault through the
-    /// gateway — the hub holds a published vault even when no hosted key
-    /// is its recipient. A lookup failure is treated as "no".
+    /// gateway. A lookup failure is treated as "no".
     async fn published_by(&self, sync: &IncomingSync) -> bool {
         match VaultMirror::published_by_device(sync.vault_id, &sync.sender, &self.db).await {
             Ok(published) => published,
@@ -77,21 +70,67 @@ impl AcceptPolicy for HubAcceptPolicy {
     }
 
     async fn accept_sync(&self, sync: &IncomingSync) -> bool {
-        // Only relay for a hosted recipient, and only from a device we
-        // control. Both must be enrolled.
-        let recipient_ok = self.enrolled(&sync.recipient).await;
         let sender_ok = self.enrolled(&sync.sender).await;
-        let accepted = (recipient_ok && sender_ok) || self.published_by(sync).await;
+        let accepted = sender_ok || self.published_by(sync).await;
         if !accepted {
             tracing::info!(
                 sender = %sync.sender.to_hex(),
-                recipient = %sync.recipient.to_hex(),
                 vault_id = %sync.vault_id,
-                sender_enrolled = sender_ok,
-                recipient_enrolled = recipient_ok,
-                "hub dropped push (sender or recipient not enrolled)"
+                "hub dropped push (sender not enrolled)"
             );
         }
         accepted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zim_core::linked_data::Hash;
+    use zim_core::vault::VaultId;
+    use zim_crypto::PrivateKey;
+
+    use super::*;
+    use crate::test_fixtures::{enroll_daemon, enroll_web_key, user};
+
+    fn push(sender: PublicKey, known_vault: bool) -> IncomingSync {
+        IncomingSync {
+            sender,
+            vault_id: VaultId::from_hash(Hash::new(b"bob's notes")),
+            known_vault,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_hub_stores_a_push_from_any_enrolled_device_and_none_from_a_stranger() {
+        let db = Database::in_memory().await;
+        let alice = user(&db, "alice").await;
+        let alices_laptop = enroll_daemon(&db, &alice).await;
+        let policy = HubAcceptPolicy::new(db);
+
+        // Alice's laptop pushes a vault the hub has never seen. The hub
+        // has no way to know whose vault it is, or who it is for: the
+        // sender being enrolled is all it asks.
+        assert!(policy.accept_sync(&push(alices_laptop, false)).await);
+        assert!(policy.accept_sync(&push(alices_laptop, true)).await);
+
+        // Mallory's daemon is enrolled nowhere. Even for a vault the hub
+        // already holds, her push is dropped.
+        let mallory = PrivateKey::generate().public();
+        assert!(!policy.accept_sync(&push(mallory, false)).await);
+        assert!(!policy.accept_sync(&push(mallory, true)).await);
+    }
+
+    #[tokio::test]
+    async fn ciphertext_blobs_go_to_enrolled_devices_of_any_kind() {
+        let db = Database::in_memory().await;
+        let alice = user(&db, "alice").await;
+        let bob = user(&db, "bob").await;
+        let alices_laptop = enroll_daemon(&db, &alice).await;
+        let bobs_browser = enroll_web_key(&db, &bob).await;
+        let policy = HubAcceptPolicy::new(db);
+
+        assert!(policy.accept_blob(&alices_laptop).await);
+        assert!(policy.accept_blob(&bobs_browser).await);
+        assert!(!policy.accept_blob(&PrivateKey::generate().public()).await);
     }
 }

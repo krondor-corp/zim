@@ -3,6 +3,9 @@
 //! A daemon paired with a hub seals the genesis manifest to every device
 //! on the account (see [`roster`]) — the same answer a browser create
 //! gives. Unpaired, or with `private`, it's sealed to this daemon alone.
+//!
+//! `name` is this daemon's own label for the vault. It is not written
+//! into the vault: every other device names it for itself.
 
 mod roster;
 
@@ -37,22 +40,22 @@ pub async fn handler(
     State(state): State<ServiceState>,
     Json(request): Json<CreateRequest>,
 ) -> Result<impl IntoResponse, CreateError> {
-    let shares = if request.private {
-        Vec::new()
+    let roster = if request.private {
+        roster::AccountRoster::default()
     } else {
         roster::account_devices(&state).await?
     };
 
     // The id is DERIVED from the genesis manifest's hash — minted by
-    // `Vault::init_with_shares`, not chosen here. The log append makes
-    // the vault discoverable by the coordinator's `open_vault`; no
+    // `Vault::init_with`, not chosen here. The log append makes the
+    // vault discoverable by the coordinator's `open_vault`; no
     // registration step needed. The account's devices are sealed into
-    // genesis itself — one head, nothing for the hub to conflict on.
-    let vault = zim_peer::Vault::init_with_shares(
+    // genesis itself — one head, no follow-up membership save.
+    let vault = zim_peer::Vault::init_with(
         request.name.clone(),
         state.peer().secret(),
-        None,
-        &shares,
+        &roster.members,
+        &roster.sync,
         state.peer().coord().blobs().clone(),
         state.peer().coord().log().clone(),
     )
@@ -60,7 +63,7 @@ pub async fn handler(
     .map_err(|e| CreateError::Init(e.to_string()))?;
     let vault_id = vault.id();
     // The owner's own key may be in the roster; it isn't an extra device.
-    let devices = vault.manifest().shares().iter().count() - 1;
+    let devices = vault.roster().member_ids().count() - 1;
 
     // Tell every device sealed in at genesis that the vault exists, so it
     // shows up without waiting for the next reconcile sweep.
@@ -94,7 +97,9 @@ pub enum CreateError {
 impl IntoResponse for CreateError {
     fn into_response(self) -> axum::response::Response {
         let status = match self {
-            CreateError::Roster(roster::RosterError::Hub(_)) => http::StatusCode::BAD_GATEWAY,
+            CreateError::Roster(
+                roster::RosterError::Hub(_) | roster::RosterError::UnsignedKemKey(_),
+            ) => http::StatusCode::BAD_GATEWAY,
             _ => http::StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, self.to_string()).into_response()

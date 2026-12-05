@@ -27,10 +27,10 @@ canonical head at `height` through the same path as `open_with_head`.
 
 Decryption uses the share sealed into *that* manifest. Shares are copied
 forward on every save, so a key granted at height `N` can open versions
-`>= N` and gets `ShareError::NotFound` for anything earlier — grants are
-"from this version onward" by construction. A revocation re-seeds the root
-lineage going forward, but the remaining holders' old shares ride along in
-the old manifests, so pre-revocation history stays readable to them.
+`>= N` and gets `ManifestError::NotAMember` for anything earlier — grants are
+"from this version onward" by construction. A removal re-seeds the root
+lineage going forward, but the remaining members' old shares ride along in
+the old manifests, so pre-removal history stays readable to them.
 
 Restoring is never a chain rewrite: read the old content from the
 historical handle, write it on the live handle, and save. The restored
@@ -46,9 +46,10 @@ against the hub's current head when a file is opened and again at restore
 time; a fetch failure during the check is an error, never "changed".
 
 The browser exposes this as a read-only `WasmVersion` (no `save`) plus
-`WasmVersion::history`, which pages `/api/v0/vaults/{id}/log` and fetches
-each manifest's plaintext header for its author and an `Access` of
-`Readable`, `Sealed` (no share for this browser — permanent), or
+`WasmVersion::history`, which pages `/api/v0/vaults/{id}/log` and opens
+each manifest with the browser's key for its author and an `Access` of
+`Readable`, `Sealed` (no share for this browser — permanent, and the author
+stays unknown because it is inside the encrypted roster), or
 `Unavailable` (the manifest fetch failed — transient, says nothing about
 access; the UI keeps it clickable to retry). The web workspace autosaves notes, at most every 30s of editing (plus on file switch, tab hide/close, and Cmd/Ctrl+S), and each write is a version; expect denser history from browser edits than from the daemon. Its History view restores per file —
 whole-vault restore would clobber concurrent work in unrelated paths.

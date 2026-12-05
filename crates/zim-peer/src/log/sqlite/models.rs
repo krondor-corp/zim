@@ -3,28 +3,25 @@ use zim_core::vault::VaultId;
 
 use crate::db::{Database, Result};
 
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub(crate) struct LogEntry {
-    pub id: VaultId,
-    pub name: String,
-    pub current: String,
-    pub previous: Option<String>,
-    pub height: u64,
-    pub created_at: i64,
-}
+/// Queries over the `vault_log` and `vault_labels` tables.
+pub(crate) struct LogEntry;
 
 impl LogEntry {
     pub fn append(
         db: &Database,
         id: VaultId,
-        name: &str,
+        label: &str,
         current: &str,
         previous: Option<&str>,
         height: u64,
     ) -> Result<()> {
         let now = chrono::Utc::now().timestamp();
         let conn = db.conn();
+        // The label only sticks for a vault that has none yet.
+        conn.execute(
+            "INSERT OR IGNORE INTO vault_labels (id, label) VALUES (?1, ?2)",
+            params![id.to_string(), label],
+        )?;
         // `INSERT OR IGNORE`: re-appending the same `(id, height,
         // current)` tuple silently no-ops. That keeps `apply_chain`
         // idempotent under concurrent pulls — two coordinator tasks
@@ -32,9 +29,9 @@ impl LogEntry {
         // on their second insert. Different `current` at the same
         // height is still a distinct row (forks are preserved).
         conn.execute(
-            "INSERT OR IGNORE INTO vault_log (id, name, current, previous, height, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![id.to_string(), name, current, previous, height as i64, now],
+            "INSERT OR IGNORE INTO vault_log (id, current, previous, height, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id.to_string(), current, previous, height as i64, now],
         )?;
         Ok(())
     }
@@ -83,6 +80,38 @@ impl LogEntry {
             })?
             .collect::<std::result::Result<Vec<u64>, _>>()?;
         Ok(rows)
+    }
+
+    pub fn prune(db: &Database, id: VaultId, links: &[String]) -> Result<()> {
+        let conn = db.conn();
+        for link in links {
+            conn.execute(
+                "DELETE FROM vault_log WHERE id = ?1 AND current = ?2",
+                params![id.to_string(), link],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn label(db: &Database, id: VaultId) -> Result<Option<String>> {
+        let conn = db.conn();
+        Ok(conn
+            .query_row(
+                "SELECT label FROM vault_labels WHERE id = ?1",
+                params![id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn set_label(db: &Database, id: VaultId, label: &str) -> Result<()> {
+        let conn = db.conn();
+        conn.execute(
+            "INSERT INTO vault_labels (id, label) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET label = excluded.label",
+            params![id.to_string(), label],
+        )?;
+        Ok(())
     }
 
     pub fn list_vault_ids(db: &Database) -> Result<Vec<VaultId>> {
@@ -151,6 +180,30 @@ mod tests {
         assert_eq!(ids.len(), 2);
         assert!(ids.contains(&id1));
         assert!(ids.contains(&id2));
+    }
+
+    #[test]
+    fn alice_renames_a_vault_and_prunes_a_rejected_branch() {
+        let db = Database::in_memory().unwrap();
+        let id = test_id(9);
+
+        // The first append names the vault; later ones do not rename it.
+        LogEntry::append(&db, id, "notes", "link0", None, 0).unwrap();
+        LogEntry::append(&db, id, "something else", "link1", Some("link0"), 1).unwrap();
+        assert_eq!(LogEntry::label(&db, id).unwrap().as_deref(), Some("notes"));
+        LogEntry::set_label(&db, id, "work notes").unwrap();
+        assert_eq!(
+            LogEntry::label(&db, id).unwrap().as_deref(),
+            Some("work notes")
+        );
+
+        // Mallory's fork lands at heights 1 and 2, then is pruned.
+        LogEntry::append(&db, id, "x", "evil1", Some("link0"), 1).unwrap();
+        LogEntry::append(&db, id, "x", "evil2", Some("evil1"), 2).unwrap();
+        assert_eq!(LogEntry::height(&db, id).unwrap(), Some(2));
+        LogEntry::prune(&db, id, &["evil1".into(), "evil2".into()]).unwrap();
+        assert_eq!(LogEntry::height(&db, id).unwrap(), Some(1));
+        assert_eq!(LogEntry::heads(&db, id, 1).unwrap(), vec!["link1"]);
     }
 
     #[test]

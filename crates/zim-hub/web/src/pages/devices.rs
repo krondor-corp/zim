@@ -88,7 +88,7 @@ pub fn devices() -> Html {
             <p class="page-lead">
                 { "Keys enrolled to your account. A new vault you create in the browser is \
                    shared to " }<strong>{ "every key listed here" }</strong>{ " \u{2014} so a daemon \
-                   only receives shares for vaults created " }<em>{ "after" }</em>{ " it enrolls via " }
+                   only becomes a member of vaults created " }<em>{ "after" }</em>{ " it enrolls via " }
                 <code>{ "zim hub login" }</code>{ "." }
             </p>
             if !(*error).is_empty() {

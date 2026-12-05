@@ -4,12 +4,12 @@
 //! instead of this.
 
 use reqwest::Url;
-use zim_crypto::{PrivateKey, PublicKey};
+use zim_crypto::{KemPublicKey, PrivateKey, PublicKey};
 
 use crate::{ApiError, Client};
 
-use zim_core::fs::Share;
 use zim_core::vault::VaultId;
+use zim_crypto::SealedShare;
 use zim_did::{Did, DidResolver};
 
 use super::devices::{Device, DevicesRequest};
@@ -63,7 +63,7 @@ impl HubClient {
 
     /// `PUT /api/v0/vaults/{id}/mirror` — publish the vault through the
     /// hub's gateway with `share`, sealed to the hub's key.
-    pub async fn publish(&self, vault_id: VaultId, share: Share) -> Result<(), ApiError> {
+    pub async fn publish(&self, vault_id: VaultId, share: SealedShare) -> Result<(), ApiError> {
         self.client.call(PublishRequest { vault_id, share }).await
     }
 
@@ -78,14 +78,32 @@ impl HubClient {
     }
 
     /// The hub's own identity key: its `/.well-known/did.json` DID,
-    /// resolved. The `via` for web devices, and the recipient of a
-    /// publish grant.
+    /// resolved. What a vault lists in its `sync` peers to be mirrored
+    /// on this hub.
     pub async fn hub_key(&self, resolver: &dyn DidResolver) -> Result<PublicKey, ApiError> {
-        let doc = self.did_doc("/.well-known/did.json").await?;
-        let did = Did::parse(&doc.id).map_err(|e| ApiError::Other(e.to_string()))?;
+        let did = self.hub_did().await?;
         zim_did::resolve_pubkey(&did, resolver)
             .await
             .map_err(|e| ApiError::Other(e.to_string()))
+    }
+
+    /// The hub's key agreement key, checked against the identity key in
+    /// the same document: what a publish grant is sealed to.
+    pub async fn hub_kem_key(&self, resolver: &dyn DidResolver) -> Result<KemPublicKey, ApiError> {
+        let did = self.hub_did().await?;
+        let doc = resolver
+            .resolve(&did)
+            .await
+            .map_err(|e| ApiError::Other(e.to_string()))?;
+        let key = zim_did::pick_pubkey(&doc).map_err(|e| ApiError::Other(e.to_string()))?;
+        doc.kem_key_for(&key).ok_or_else(|| {
+            ApiError::Other(format!("{did} publishes no key agreement key it signed"))
+        })
+    }
+
+    async fn hub_did(&self) -> Result<Did, ApiError> {
+        let doc = self.did_doc("/.well-known/did.json").await?;
+        Did::parse(&doc.id).map_err(|e| ApiError::Other(e.to_string()))
     }
 
     /// Fetch a DID document by absolute path (public, no auth).

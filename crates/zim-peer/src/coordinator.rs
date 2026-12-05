@@ -31,9 +31,10 @@ use zim_crypto::{KemPublicKey, PrivateKey, PublicKey};
 use crate::blobs::BlobsProvider;
 use crate::iroh::{Downloader, Endpoint, Shuffled};
 use zim_core::blobs::BlobStore;
-use zim_core::fs::{Manifest, MergeResult};
+use zim_core::fs::{Manifest, ManifestError, OpenManifest};
 use zim_core::linked_data::Link;
-use zim_core::vault::{Head, VaultId, VaultLog};
+use zim_core::vault::validate::{self, ValidateError, Verdict};
+use zim_core::vault::{default_label, Head, VaultId, VaultLog, VaultLogError};
 
 use crate::accept::{AcceptPolicy, IncomingSync};
 use crate::chain;
@@ -151,16 +152,18 @@ where
         self.accept.clone()
     }
 
-    /// One reconcile sweep: for every vault we hold, enqueue a
-    /// `PullFromPeer` toward each distinct dial target in its head
-    /// manifest's shares. `pull_from_peer` is a single cheap
-    /// head-comparison round trip when we're already current, so this
-    /// is the catch-up mechanism for pushes missed while offline —
+    /// One reconcile sweep: for every vault we are a member of, announce
+    /// our head to, and enqueue a `PullFromPeer` toward, every peer in
+    /// its roster (members and sync peers). `pull_from_peer` is a single
+    /// cheap head-comparison round trip when we're already current, so
+    /// this is the catch-up mechanism for pushes missed while offline —
     /// sync is push-based (`HeadAdvanced`) and pushes are
     /// fire-and-forget, so without a periodic sweep a missed push is
-    /// lost forever. Reads manifests straight from the log + blob
-    /// store (no `Vault::open`), so it also works on a relay that
-    /// holds no share.
+    /// lost forever.
+    ///
+    /// A vault we merely hold for others (no share opens) is skipped
+    /// beyond healing its blobs: its roster is unreadable, so we do not
+    /// know who else has it. Members come to us.
     pub async fn reconcile_pass(&self) {
         let self_pk = self.secret.public();
         let ids = match self.log.list_vaults().await {
@@ -186,45 +189,35 @@ where
                     continue;
                 }
             };
+            let peers = match manifest.open(&self.secret) {
+                Ok(open) => open.roster.peers(&self_pk),
+                Err(_) => Vec::new(),
+            };
             // Heal content holes: `download_pins` during a pull is
             // best-effort, and once heads converge the up-to-date gate
             // means no pull ever retries a pin that got away. The sweep
             // is the retry. Cheap when whole: `download_hash` stats
             // local presence before dialing anyone.
-            if let Err(e) = self.download_pins(&manifest, &[]).await {
+            if let Err(e) = self.download_pins(&manifest, &peers).await {
                 tracing::debug!(%vault_id, "reconcile: pin heal: {e}");
             }
 
-            // Re-announce our head to every shareholder (push retry: the
-            // share-time announce is fire-and-forget, so a recipient that
-            // was unreachable would otherwise never learn the vault
-            // exists), then pull from each distinct dial target (catch-up
-            // for pushes *we* missed). Both are cheap no-ops when the
-            // other side is current.
-            let mut targets: Vec<PublicKey> = Vec::new();
-            for (client, share) in manifest.shares().iter() {
-                let Some(target) = share.reach() else {
-                    continue;
-                };
-                if target == self_pk {
-                    continue;
-                }
-                targets.push(target);
+            // Re-announce our head (push retry: the share-time announce
+            // is fire-and-forget, so a peer that was unreachable would
+            // otherwise never learn the vault exists), then pull
+            // (catch-up for pushes *we* missed). Both are cheap no-ops
+            // when the other side is current.
+            for peer_id in peers {
                 if let Err(e) = self
                     .submit(Effect::AnnounceHead {
-                        peer_id: target,
+                        peer_id,
                         vault_id,
                         head: Box::new(head.clone()),
-                        recipient: *client,
                     })
                     .await
                 {
                     tracing::debug!(%vault_id, "reconcile: enqueue announce: {e}");
                 }
-            }
-            targets.sort();
-            targets.dedup();
-            for peer_id in targets {
                 if let Err(e) = self
                     .submit(Effect::PullFromPeer { peer_id, vault_id })
                     .await
@@ -322,9 +315,9 @@ where
     ///
     /// Every push is run past the [`AcceptPolicy`]; a `false` drops it
     /// silently. The policy gets `known_vault` so it can fast-path
-    /// already-mirrored vaults if it wants — but it runs on *every*
-    /// push, so a first-time share to a new `recipient` on an existing
-    /// vault is still seen. The wire layer always sees an `Ack`; the
+    /// already-mirrored vaults if it wants. Acceptance only lets the
+    /// pull happen: what the pull brings back is validated before any
+    /// of it reaches the log. The wire layer always sees an `Ack`; the
     /// sender gates nothing on it.
     pub async fn handle_head_advanced(&self, sender: PublicKey, req: HeadAdvanced) -> Ack {
         let known_vault = self.log.exists(req.vault_id).await.unwrap_or(false);
@@ -332,7 +325,6 @@ where
             .accept
             .accept_sync(&IncomingSync {
                 sender,
-                recipient: req.recipient,
                 vault_id: req.vault_id,
                 known_vault,
             })
@@ -340,7 +332,6 @@ where
         if !accepted {
             tracing::info!(
                 sender = %sender.to_hex(),
-                recipient = %req.recipient.to_hex(),
                 vault_id = %req.vault_id,
                 "HeadAdvanced dropped by accept policy"
             );
@@ -441,7 +432,6 @@ where
                 peer_id,
                 vault_id,
                 head,
-                recipient,
             } => {
                 let _: Ack = self
                     .peer_sender
@@ -450,7 +440,6 @@ where
                         HeadAdvanced {
                             vault_id,
                             head: *head,
-                            recipient,
                         },
                     )
                     .await?;
@@ -459,10 +448,19 @@ where
         }
     }
 
-    /// End-to-end pull from a single peer. Three round-trips:
-    /// 1. `HeadRequest` — learn remote head + height.
-    /// 2. `ProbeRequest` — find ancestor via our exponential sample.
-    /// 3. Local `apply_chain + merge_with` — download + apply.
+    /// End-to-end pull from a single peer.
+    ///
+    /// 1. `HeadRequest` — learn the remote head.
+    /// 2. Bring the remote lineage local (manifest blobs only).
+    /// 3. Decide what it is worth, then act:
+    ///    - we are not a member → mirror it, unjudged ([`relay_pull`]);
+    ///    - first contact → [`validate::adopt`], then append;
+    ///    - otherwise → [`validate::judge`] against our own head, then
+    ///      fast-forward, merge, or stand pat on the surviving part.
+    ///
+    /// Nothing reaches the log of a member before it has been judged.
+    ///
+    /// [`relay_pull`]: crate::relay_pull
     async fn pull_from_peer(&self, vault_id: VaultId, peer_id: PublicKey) -> anyhow::Result<()> {
         let reply = self
             .peer_sender
@@ -477,317 +475,295 @@ where
             return Ok(());
         };
 
-        // No-op if we're strictly ahead, or level on the SAME head.
-        //
-        // Equal height with a DIFFERENT link is a fork (two authors
-        // committed on the same parent). Exactly ONE side must resolve
-        // it, or the two merge concurrently and re-fork at every
-        // height — a livelock we've watched climb 14 heights in
-        // seconds. The tiebreak is the same one canonical-head uses
-        // (greater link wins): the side holding the SMALLER link does
-        // the merge; the greater side stands pat and adopts the merge
-        // commit when it arrives as a strictly-higher head.
-        let ours_before = if self.log.exists(vault_id).await? {
-            let ours = self.log.head(vault_id, None).await?;
-            if ours.height > target.height
-                || (ours.height == target.height && ours.link >= target.link)
-            {
-                tracing::debug!(%vault_id, our_height = ours.height, target_height = target.height, "already up to date");
-                return Ok(());
-            }
-            Some(ours)
-        } else {
-            None
-        };
-
-        let sample = self.log.exponential_sample(vault_id).await?;
-        let probe = self
-            .peer_sender
-            .send_probe(peer_id, ProbeRequest { vault_id, sample })
-            .await?;
-        let ancestor = probe.highest.map(|h| h.link);
-
-        // FAST-FORWARD ADOPTION. If we have no history, or our head is
-        // the common ancestor, the remote chain strictly extends ours:
-        // append it to the log (`apply_chain` below) and STOP. The old
-        // behavior always ran the merge + `save()`, re-authoring an
-        // identical tree as a brand-new commit — so two live peers
-        // "adopted" each other's heads by minting fresh siblings,
-        // announcing them, and re-forking forever (a merge treadmill we
-        // watched alternate heights indefinitely). Authoring is only
-        // for TRUE divergence.
-        let fast_forward = match (&ours_before, &ancestor) {
-            (None, _) => true,
-            (Some(ours), Some(anc)) => &ours.link == anc,
-            (Some(_), None) => false,
-        };
-        if fast_forward {
-            return self
-                .sync_vault(vault_id, target, vec![peer_id])
-                .await
-                .map_err(|e| anyhow::anyhow!("fast-forward sync: {e}"));
+        if !self.log.exists(vault_id).await? {
+            return self.first_contact(vault_id, target, peer_id).await;
+        }
+        // A head we already hold was judged when it arrived.
+        if !self
+            .log
+            .has(vault_id, target.link.clone())
+            .await?
+            .is_empty()
+        {
+            tracing::debug!(%vault_id, target_height = target.height, "already up to date");
+            return Ok(());
         }
 
-        // Open fresh from the log's current head. If the vault is
-        // already in the log (the shareholder happy path), `Vault::open`
-        // does the work; on `ShareNotFound` we're a relay (hub) and
-        // delegate to the log-only `relay_pull`. If the vault is
-        // *not* in the log yet (first-time bootstrap from an
-        // address-book peer's `HeadAdvanced`), download the head
-        // manifest blob and open against it directly.
-        let open_result = if self.log.exists(vault_id).await? {
-            Vault::open(vault_id, self.blobs.clone(), self.log.clone(), &self.secret).await
-        } else {
-            self.blobs
-                .download_hash(target.link.hash(), vec![peer_id], &self.endpoint)
-                .await
-                .map_err(|e| anyhow::anyhow!("download head manifest blob: {e}"))?;
-            Vault::open_with_head(
-                vault_id,
-                target.link.clone(),
-                self.blobs.clone(),
-                self.log.clone(),
-                &self.secret,
-            )
-            .await
-        };
-        let mut vault = match open_result {
-            Ok(v) => v,
-            Err(zim_core::vault::VaultError::Share(zim_core::fs::ShareError::NotFound)) => {
-                // Relay path: walk the chain by raw blob fetches and
-                // append to the log. No Vault, no decrypt.
-                return crate::relay_pull::apply_chain_log_only(
-                    vault_id,
-                    target,
-                    ancestor,
-                    peer_id,
-                    &self.blobs,
-                    &self.log,
-                    &self.endpoint,
-                )
-                .await;
-            }
-            Err(e) => return Err(anyhow::anyhow!("open vault for pull: {e}")),
-        };
-
-        let target_link = target.link.clone();
-        self.apply_chain(vault_id, target, ancestor.clone(), vec![peer_id])
-            .await?;
-
-        // The probe's ancestor is a LOG intersection, and logs contain
-        // both sides' sibling heads (apply_chain appends them) — so the
-        // probe can hand back a link that is in both logs but on
-        // NEITHER lineage. `collect_ops_since` walks previous-links and
-        // never meets such an "ancestor", silently widening the replay
-        // window to genesis: ancient ops re-collide (spurious @conflict
-        // files) and resolutions differ per side. The merge must use an
-        // ancestor that both LINEAGES actually pass through.
-        let ours_link = ours_before
-            .as_ref()
-            .map(|h| h.link.clone())
-            .expect("divergence branch requires local history");
-        let ancestor = self
-            .lineage_ancestor(&ours_link, &target_link, peer_id)
-            .await?;
-        tracing::debug!(
-            %vault_id,
-            ancestor = ?ancestor.as_ref().map(|a| a.hash()),
-            "lineage-true merge ancestor"
-        );
-
-        // Self-heal chain gaps before merging. The merge replays ops by
-        // walking BOTH chains down to the ancestor — including our own
-        // history, which is assumed local but isn't guaranteed to be: a
-        // transiently failed download during an earlier pull can leave
-        // log rows whose manifest/ops blobs never landed. Without this,
-        // one lost blob poisons every future pull of the vault.
-        for start in [&target_link, &ours_link] {
-            self.ensure_chain_local(start, ancestor.as_ref(), peer_id)
-                .await?;
-        }
-
-        let (_result, merged_link) = self
-            .merge_vault(&mut vault, &target_link, ancestor.as_ref())
-            .await?;
-
-        // A merge commit is new information the rest of the network
-        // doesn't have. Announce it, or the fork's other author only
-        // discovers the resolution at the next reconcile sweep — until
-        // then the two logs disagree on the canonical head.
-        if merged_link != target_link {
-            let head = self.log.head(vault_id, None).await?;
-            let self_pk = self.secret.public();
-            for (client, share) in vault.manifest().shares().iter() {
-                let Some(dial) = share.reach() else {
-                    continue;
-                };
-                if dial == self_pk {
-                    continue;
-                }
-                if let Err(e) = self
-                    .submit(Effect::AnnounceHead {
-                        peer_id: dial,
-                        vault_id,
-                        head: Box::new(head.clone()),
-                        recipient: *client,
-                    })
+        let ours = self.log.head(vault_id, None).await?;
+        let ours_manifest: Manifest = self.blobs.get_cbor(&ours.link).await?;
+        match ours_manifest.open(&self.secret) {
+            Ok(_) => self.pull_as_member(vault_id, ours, target, peer_id).await,
+            // We hold this vault for others. Find how much of the remote
+            // chain we lack and mirror it.
+            Err(ManifestError::NotAMember) => {
+                let sample = self.log.exponential_sample(vault_id).await?;
+                let probe = self
+                    .peer_sender
+                    .send_probe(peer_id, ProbeRequest { vault_id, sample })
+                    .await?;
+                self.relay_pull(vault_id, target, probe.highest.map(|h| h.link), peer_id)
                     .await
-                {
-                    tracing::debug!(%vault_id, "post-merge announce: {e}");
-                }
             }
+            Err(e) => Err(anyhow::anyhow!("our own head does not open: {e}")),
         }
-        Ok(())
     }
 
-    // ── Sync orchestration (formerly the `Vault<L>` adapter) ──
-    //
-    // These only need what the coordinator already owns — blobs, log,
-    // endpoint, identity key. No working copy is involved except in
-    // `merge_vault`, which mutates a caller-opened [`Vault`].
-
-    /// Sync `vault_id` up to a known remote head: find a common
-    /// ancestor by walking the remote chain against our log, then
-    /// download + append the missing manifests. No merge — the
-    /// working copy is untouched.
-    pub async fn sync_vault(
-        &self,
-        vault_id: VaultId,
-        target: Head,
-        peer_ids: Vec<PublicKey>,
-    ) -> anyhow::Result<()> {
-        let exists = self.log.exists(vault_id).await?;
-        if exists {
-            let ours = self.log.head(vault_id, None).await?;
-            if ours.height >= target.height {
-                return Ok(());
-            }
-        }
-
-        let common_ancestor = if exists {
-            self.find_common_ancestor(vault_id, &target.link, &peer_ids)
-                .await?
-                .map(|h| h.link)
-        } else {
-            None
-        };
-
-        // With genesis-derived ids, two verified chains for the same
-        // vault ALWAYS share an ancestor (at worst genesis itself). A
-        // missing ancestor means the remote chain doesn't belong to
-        // this vault — reject it rather than modeling "divergence".
-        if exists && common_ancestor.is_none() {
-            anyhow::bail!(
-                "vault {vault_id}: remote chain shares no ancestor with ours — \
-                 chain rejected (not this vault)"
-            );
-        }
-
-        self.apply_chain(vault_id, target, common_ancestor, peer_ids)
-            .await
-    }
-
-    /// Download the manifest chain from `target_link` back to
-    /// `ancestor` (or genesis), verify authorship, and append every
-    /// manifest into the log + download its pinned content blobs.
-    pub async fn apply_chain(
+    async fn relay_pull(
         &self,
         vault_id: VaultId,
         target: Head,
         ancestor: Option<Link>,
-        peer_ids: Vec<PublicKey>,
+        peer_id: PublicKey,
     ) -> anyhow::Result<()> {
-        if self.log.exists(vault_id).await? {
-            let ours = self.log.head(vault_id, None).await?;
-            if ours.height >= target.height {
-                return Ok(());
-            }
-        }
+        crate::relay_pull::apply_chain_log_only(
+            vault_id,
+            target,
+            ancestor,
+            peer_id,
+            &self.blobs,
+            &self.log,
+            &self.endpoint,
+        )
+        .await
+    }
 
-        let stop_link = ancestor.as_ref();
-        let trusted_base: Option<Manifest> = match stop_link {
-            Some(link) => Some(self.blobs.get_cbor(link).await?),
-            None => None,
+    // ── Sync orchestration ──
+    //
+    // These only need what the coordinator already owns — blobs, log,
+    // endpoint, identity key.
+
+    /// A vault we have never seen. The pushed head is taken on trust
+    /// (the accept policy already vouched for the sender); what is
+    /// checked is that it is a coherent chain for `vault_id`
+    /// ([`validate::adopt`], rule 3). A head that does not open at all
+    /// means we are being asked to hold the vault, not to read it.
+    async fn first_contact(
+        &self,
+        vault_id: VaultId,
+        target: Head,
+        peer_id: PublicKey,
+    ) -> anyhow::Result<()> {
+        let head = self.manifest_or_fetch(&target.link, peer_id).await?;
+        let open = match head.open(&self.secret) {
+            Ok(open) => open,
+            Err(ManifestError::NotAMember) => {
+                return self.relay_pull(vault_id, target, None, peer_id).await
+            }
+            Err(e) => anyhow::bail!("vault {vault_id}: pushed head rejected: {e}"),
         };
 
-        let manifests = self
-            .download_manifest_chain(&target.link, stop_link, &peer_ids, trusted_base.as_ref())
+        let chain = self.fetch_lineage(&target.link, None, peer_id).await?;
+        validate::adopt(&self.blobs, &self.secret, vault_id, &target.link)
+            .await
+            .map_err(|e| anyhow::anyhow!("vault {vault_id}: pushed chain rejected: {e}"))?;
+
+        let providers = providers(&open, &self.secret.public(), peer_id);
+        self.append_chain(vault_id, &chain, &providers).await
+    }
+
+    /// Weigh `target` against `ours` and act on the verdict.
+    async fn pull_as_member(
+        &self,
+        vault_id: VaultId,
+        ours: Head,
+        target: Head,
+        peer_id: PublicKey,
+    ) -> anyhow::Result<()> {
+        // Their lineage, down to something we hold. Judging needs the
+        // manifests; nothing is appended yet.
+        self.fetch_known_lineage(vault_id, &target.link, peer_id)
             .await?;
 
-        if manifests.is_empty() {
+        let verdict = match self.judge(&ours, &target).await {
+            // A hole in a chain we should hold whole: heal, then retry
+            // once. Without this, one lost blob poisons every future
+            // pull of the vault.
+            Err(ValidateError::Unavailable(e)) => {
+                tracing::info!(%vault_id, "chain gap while validating ({e}); healing");
+                for start in [&ours.link, &target.link] {
+                    self.ensure_chain_local(start, None, peer_id).await?;
+                }
+                self.judge(&ours, &target).await
+            }
+            other => other,
+        }
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "vault {vault_id}: head {target} from {} rejected: {e}",
+                peer_id.to_hex()
+            )
+        })?;
+
+        if verdict.theirs.link != target.link {
+            tracing::warn!(
+                %vault_id,
+                peer_id = %peer_id.to_hex(),
+                offered = %target,
+                valid_to = %verdict.theirs,
+                "pushed chain is only valid in part; the rest is ignored"
+            );
+        }
+        if verdict.ours != ours {
+            self.cut_back(vault_id, &ours, &verdict.ours).await?;
+        }
+        let Verdict { fork, ours, theirs } = verdict;
+
+        // Nothing of theirs is both valid and new.
+        if theirs.link == fork.link {
             return Ok(());
         }
 
-        // Self-certification check. When the walk bottomed out at a
-        // genesis (no ancestor bound, or the chain ended before
-        // reaching one), the genesis blob's hash IS the vault id —
-        // anything else is a different vault wearing this id on the
-        // wire, and gets rejected before a single log append.
-        let (first_manifest, first_link) = manifests.first().unwrap();
-        if *first_manifest.previous() == Link::default() {
-            let derived = VaultId::from_genesis_link(first_link);
-            if derived != vault_id {
-                anyhow::bail!(
-                    "chain genesis hashes to {derived}, not the claimed vault id {vault_id} — \
-                     chain rejected"
-                );
+        let theirs_open = self.open_local(&theirs.link).await?;
+        let providers = providers(&theirs_open, &self.secret.public(), peer_id);
+        let chain = self
+            .fetch_lineage(&theirs.link, Some(&fork.link), peer_id)
+            .await?;
+
+        // FAST-FORWARD. Their chain strictly extends ours: append it
+        // and stop. Authoring is only for true divergence — re-saving
+        // an identical tree as a new commit makes two live peers adopt
+        // each other's heads by minting fresh siblings forever.
+        if ours.link == fork.link {
+            return self.append_chain(vault_id, &chain, &providers).await;
+        }
+
+        // DIVERGENCE. Exactly ONE side must resolve it, or the two
+        // merge concurrently and re-fork at every height. The side
+        // whose head is smaller (height, then link) merges; the other
+        // stands pat and adopts the merge commit when it arrives as a
+        // strictly higher head.
+        if (ours.height, &ours.link) >= (theirs.height, &theirs.link) {
+            tracing::debug!(%vault_id, %ours, %theirs, "diverged; the peer merges");
+            return Ok(());
+        }
+
+        self.append_chain(vault_id, &chain, &providers).await?;
+        for start in [&theirs.link, &ours.link] {
+            self.ensure_chain_local(start, Some(&fork.link), peer_id)
+                .await?;
+        }
+
+        // Merge ON TOP of theirs, the higher head: replay what we wrote
+        // since the fork onto their tree and carry our membership
+        // changes over. The merge commit is then strictly above both
+        // branches, so it is the canonical head on every peer.
+        let fork_open = self.open_local(&fork.link).await?;
+        let ours_open = self.open_local(&ours.link).await?;
+        let mut vault = Vault::open_with_head(
+            vault_id,
+            theirs.link.clone(),
+            self.blobs.clone(),
+            self.log.clone(),
+            &self.secret,
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("open vault for merge: {e}"))?;
+        vault
+            .merge_roster(&fork_open.roster, &ours_open.roster)
+            .map_err(|e| anyhow::anyhow!("merge roster: {e}"))?;
+        chain::merge(
+            vault.fs(),
+            &theirs.link,
+            &self.secret,
+            &ours.link,
+            Some(&fork.link),
+        )
+        .await?;
+        vault.save().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        // A merge commit is new information the rest of the network
+        // doesn't have. Announce it, or the fork's other author only
+        // discovers the resolution at the next reconcile sweep.
+        let head = self.log.head(vault_id, None).await?;
+        for peer_id in vault.roster().peers(&self.secret.public()) {
+            if let Err(e) = self
+                .submit(Effect::AnnounceHead {
+                    peer_id,
+                    vault_id,
+                    head: Box::new(head.clone()),
+                })
+                .await
+            {
+                tracing::debug!(%vault_id, "post-merge announce: {e}");
             }
         }
-
-        let latest = &manifests.last().unwrap().0;
-        latest
-            .verify_author(trusted_base.as_ref())
-            .map_err(|e| anyhow::anyhow!("verify author: {e}"))?;
-
-        for (manifest, link) in &manifests {
-            self.append_manifest(vault_id, manifest, link).await?;
-            // `peer_ids` is the source we pulled the chain from (the
-            // announcer — a relay/hub mirrors every blob). Pass it as an
-            // extra provider so content is fetchable even when the
-            // manifest's own shareholders are all browsers/offline.
-            self.download_pins(manifest, &peer_ids).await?;
-        }
-
         Ok(())
     }
 
-    /// Find a link that BOTH lineages pass through, by walking
-    /// previous-links from each head (downloading any manifest we don't
-    /// hold from `provider`). Unlike the log-intersection probe, the
-    /// result is guaranteed reachable from both heads, so replay
-    /// windows are exact. Bounded; `None` on no common link (full
-    /// replay from genesis, the safe fallback).
-    async fn lineage_ancestor(
+    async fn judge(&self, ours: &Head, target: &Head) -> Result<Verdict, ValidateError> {
+        validate::judge(&self.blobs, &self.secret, &ours.link, &target.link).await
+    }
+
+    /// Rule 2 cut our own lineage: someone we built on was removed on
+    /// the other branch. Drop everything above the last valid manifest
+    /// (and its siblings) from the log, so the log's head is `to` again.
+    async fn cut_back(&self, vault_id: VaultId, from: &Head, to: &Head) -> anyhow::Result<()> {
+        tracing::warn!(
+            %vault_id,
+            %from,
+            %to,
+            "our chain was built on a removed member's manifests; cutting it back"
+        );
+        let mut doomed = Vec::new();
+        for height in to.height..=self.log.height(vault_id).await? {
+            doomed.extend(self.log.heads(vault_id, height).await?);
+        }
+        doomed.retain(|link| link.hash() != to.link.hash());
+        self.log.prune(vault_id, &doomed).await?;
+        Ok(())
+    }
+
+    /// A manifest we hold, opened with our key.
+    async fn open_local(&self, link: &Link) -> anyhow::Result<OpenManifest> {
+        let manifest: Manifest = self.blobs.get_cbor(link).await?;
+        manifest
+            .open(&self.secret)
+            .map_err(|e| anyhow::anyhow!("manifest {link} does not open: {e}"))
+    }
+
+    /// The manifests from `from` down to `stop` (exclusive) or genesis,
+    /// oldest first, downloading from `provider` whatever is missing.
+    async fn fetch_lineage(
         &self,
-        ours: &Link,
-        theirs: &Link,
+        from: &Link,
+        stop: Option<&Link>,
         provider: PublicKey,
-    ) -> anyhow::Result<Option<Link>> {
-        const MAX_WALK: usize = 1024;
-        let mut their_lineage = std::collections::BTreeSet::new();
-        let mut cur = theirs.clone();
-        for _ in 0..MAX_WALK {
-            their_lineage.insert(cur.clone());
-            let manifest = self.manifest_or_fetch(&cur, provider).await?;
-            let prev = manifest.previous().clone();
-            if prev == Link::default() {
+    ) -> anyhow::Result<Vec<(Manifest, Link)>> {
+        let mut manifests = Vec::new();
+        let mut current = from.clone();
+        loop {
+            if stop.is_some_and(|stop| stop.hash() == current.hash()) {
                 break;
             }
-            cur = prev;
-        }
-        let mut cur = ours.clone();
-        for _ in 0..MAX_WALK {
-            if their_lineage.contains(&cur) {
-                return Ok(Some(cur));
-            }
-            let manifest = self.manifest_or_fetch(&cur, provider).await?;
-            let prev = manifest.previous().clone();
-            if prev == Link::default() {
+            let manifest = self.manifest_or_fetch(&current, provider).await?;
+            let previous = manifest.previous().clone();
+            let genesis = manifest.is_genesis();
+            manifests.push((manifest, current));
+            if genesis {
                 break;
             }
-            cur = prev;
+            current = previous;
         }
-        Ok(None)
+        manifests.reverse();
+        Ok(manifests)
+    }
+
+    /// Download the lineage of `from` until it meets a manifest our log
+    /// already holds (or genesis).
+    async fn fetch_known_lineage(
+        &self,
+        vault_id: VaultId,
+        from: &Link,
+        provider: PublicKey,
+    ) -> anyhow::Result<()> {
+        let mut current = from.clone();
+        loop {
+            let manifest = self.manifest_or_fetch(&current, provider).await?;
+            if manifest.is_genesis() || !self.log.has(vault_id, current).await?.is_empty() {
+                return Ok(());
+            }
+            current = manifest.previous().clone();
+        }
     }
 
     /// Local manifest read, downloading from `provider` on a miss.
@@ -796,19 +772,15 @@ where
         link: &Link,
         provider: PublicKey,
     ) -> anyhow::Result<Manifest> {
-        match self.blobs.get_cbor(link).await {
-            Ok(m) => Ok(m),
-            Err(_) => {
-                self.blobs
-                    .download_hash(link.hash(), vec![provider], &self.endpoint)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("fetch manifest {link}: {e}"))?;
-                self.blobs
-                    .get_cbor(link)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("fetched manifest unreadable {link}: {e}"))
-            }
+        if !self.blobs.stat(&link.hash()).await.unwrap_or(false) {
+            self.download_hash(link.hash(), &[provider])
+                .await
+                .map_err(|e| anyhow::anyhow!("fetch manifest {link}: {e}"))?;
         }
+        self.blobs
+            .get_cbor(link)
+            .await
+            .map_err(|e| anyhow::anyhow!("manifest {link} unreadable: {e}"))
     }
 
     /// Walk a manifest chain from `from` down to `ancestor` (or
@@ -821,91 +793,47 @@ where
         ancestor: Option<&Link>,
         provider: PublicKey,
     ) -> anyhow::Result<()> {
-        let mut cur = from.clone();
-        loop {
-            if Some(&cur) == ancestor {
-                break;
-            }
-            let manifest: Manifest = match self.blobs.get_cbor(&cur).await {
-                Ok(m) => m,
-                Err(_) => {
-                    tracing::info!(
-                        link = %cur,
-                        "chain gap: re-downloading missing manifest blob"
-                    );
-                    self.blobs
-                        .download_hash(cur.hash(), vec![provider], &self.endpoint)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("heal manifest {cur}: {e}"))?;
-                    self.blobs
-                        .get_cbor(&cur)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("healed manifest unreadable {cur}: {e}"))?
-                }
-            };
+        for (manifest, _) in self.fetch_lineage(from, ancestor, provider).await? {
             let ops = manifest.ops().clone();
-            if ops != Link::default() && self.blobs.get(&ops.hash()).await.is_err() {
+            if ops != Link::default() && !self.blobs.stat(&ops.hash()).await.unwrap_or(false) {
                 tracing::info!(link = %ops, "chain gap: re-downloading missing ops blob");
-                self.blobs
-                    .download_hash(ops.hash(), vec![provider], &self.endpoint)
+                self.download_hash(ops.hash(), &[provider])
                     .await
                     .map_err(|e| anyhow::anyhow!("heal ops {ops}: {e}"))?;
             }
-            let prev = manifest.previous().clone();
-            if prev == Link::default() {
-                break;
-            }
-            cur = prev;
         }
         Ok(())
     }
 
-    /// Merge a synced remote head into an open working copy and save
-    /// the result as a new version. `ancestor` is the common base the
-    /// pull already discovered (None = full replay from genesis).
-    pub async fn merge_vault(
-        &self,
-        vault: &mut Vault<L>,
-        incoming_link: &Link,
-        ancestor: Option<&Link>,
-    ) -> anyhow::Result<(MergeResult, Link)> {
-        let merge_result = chain::merge(
-            vault.fs(),
-            vault.manifest_link(),
-            vault.private_key(),
-            incoming_link,
-            ancestor,
-        )
-        .await?;
-        let link = vault.save().await.map_err(|e| anyhow::anyhow!("{e}"))?;
-        Ok((merge_result, link))
-    }
-
-    // ── Internal sync helpers ──
-
-    async fn append_manifest(
+    /// Append validated manifests (oldest first) to the log and pull
+    /// their pinned content.
+    async fn append_chain(
         &self,
         vault_id: VaultId,
-        manifest: &Manifest,
-        link: &Link,
+        chain: &[(Manifest, Link)],
+        providers: &[PublicKey],
     ) -> anyhow::Result<()> {
-        let previous = {
-            let p = manifest.previous().clone();
-            if p == Link::default() {
-                None
-            } else {
-                Some(p)
+        for (manifest, link) in chain {
+            let previous = (!manifest.is_genesis()).then(|| manifest.previous().clone());
+            let appended = self
+                .log
+                .append(
+                    vault_id,
+                    default_label(vault_id),
+                    link.clone(),
+                    previous,
+                    manifest.height(),
+                )
+                .await;
+            // Two pulls of the same head can race (a push and the test
+            // or sweep that follows it); the second finds the entry
+            // already there, which is the outcome it wanted.
+            match appended {
+                Ok(()) | Err(VaultLogError::Conflict) => {}
+                Err(e) => return Err(e.into()),
             }
-        };
-        self.log
-            .append(
-                vault_id,
-                manifest.name().to_string(),
-                link.clone(),
-                previous,
-                manifest.height(),
-            )
-            .await?;
+            self.download_pins(manifest, providers).await?;
+        }
         Ok(())
     }
 
@@ -931,106 +859,33 @@ where
         Ok(())
     }
 
-    async fn find_common_ancestor(
-        &self,
-        vault_id: VaultId,
-        start_link: &Link,
-        peer_ids: &[PublicKey],
-    ) -> anyhow::Result<Option<Head>> {
-        let mut current_link = start_link.clone();
-        loop {
-            self.download_hash(current_link.hash(), peer_ids).await?;
-            let manifest: Manifest = self.blobs.get_cbor(&current_link).await?;
-            let heights = self.log.has(vault_id, current_link.clone()).await?;
-            if !heights.is_empty() {
-                return Ok(Some(Head::new(current_link, manifest.height())));
-            }
-            if *manifest.previous() == Link::default() {
-                return Ok(None);
-            }
-            current_link = manifest.previous().clone();
-        }
-    }
-
-    async fn download_manifest_chain(
-        &self,
-        start_link: &Link,
-        stop_link: Option<&Link>,
-        peer_ids: &[PublicKey],
-        trusted_base: Option<&Manifest>,
-    ) -> anyhow::Result<Vec<(Manifest, Link)>> {
-        let mut manifests = Vec::new();
-        let mut current_link = start_link.clone();
-
-        loop {
-            self.download_hash(current_link.hash(), peer_ids).await?;
-            let manifest: Manifest = self.blobs.get_cbor(&current_link).await?;
-
-            if stop_link.is_some_and(|sl| sl == &current_link) {
-                break;
-            }
-
-            manifests.push((manifest.clone(), current_link.clone()));
-
-            if *manifest.previous() == Link::default() {
-                break;
-            }
-            current_link = manifest.previous().clone();
-        }
-
-        manifests.reverse();
-
-        let mut previous: Option<&Manifest> = trusted_base;
-        for (manifest, _) in &manifests {
-            manifest
-                .verify_author(previous)
-                .map_err(|e| anyhow::anyhow!("verify author: {e}"))?;
-            previous = Some(manifest);
-        }
-
-        Ok(manifests)
-    }
-
+    /// Fetch a version's pinned content from `providers`: the roster's
+    /// members and sync peers (a hub mirrors every blob; a member with
+    /// no endpoint is skipped by the downloader) plus whoever we pulled
+    /// the chain from.
     async fn download_pins(
         &self,
         manifest: &Manifest,
-        source_peers: &[PublicKey],
+        providers: &[PublicKey],
     ) -> anyhow::Result<()> {
-        // Providers are share **reach** targets, not recipients. A browser
-        // share's recipient has no iroh endpoint; its `via` host (the hub)
-        // is what mirrors the blobs. Using `reach()` folds the relay in and
-        // leaves dead/undialable recipients to be skipped by the downloader.
-        // `source_peers` (whoever we pulled the chain from) is added too —
-        // a relay that mirrors the vault holds every blob but may not be a
-        // shareholder, so it wouldn't appear via `reach()` alone.
-        let mut peer_ids: Vec<PublicKey> = manifest
-            .shares()
-            .iter()
-            .filter_map(|(_, share)| share.reach())
-            .chain(source_peers.iter().copied())
-            .collect();
-        peer_ids.sort();
-        peer_ids.dedup();
-
         tracing::debug!(
             height = manifest.height(),
             pins = manifest.pins().iter().count(),
-            providers = peer_ids.len(),
-            sources = source_peers.len(),
+            providers = providers.len(),
             "download_pins: fetching content blobs"
         );
 
-        if peer_ids.is_empty() {
+        if providers.is_empty() {
             return Ok(());
         }
 
         // One unavailable pin must not abort the rest — an offline or dead
-        // shareholder shouldn't starve the whole vault. Log + continue; the
+        // member shouldn't starve the whole vault. Log + continue; the
         // working copy materialises whatever it could fetch, and a later
         // pull retries the gaps.
         let mut failed = 0usize;
         for hash in manifest.pins().iter() {
-            if let Err(e) = self.download_hash(*hash, &peer_ids).await {
+            if let Err(e) = self.download_hash(*hash, providers).await {
                 tracing::warn!(hash = %hash, "download_pins: pin unavailable, skipping: {e}");
                 failed += 1;
             }
@@ -1044,6 +899,16 @@ where
 
         Ok(())
     }
+}
+
+/// Who to fetch a vault's content from: everyone in the roster but us,
+/// plus the peer we pulled from.
+fn providers(open: &OpenManifest, me: &PublicKey, source: PublicKey) -> Vec<PublicKey> {
+    let mut peers = open.roster.peers(me);
+    if !peers.contains(&source) {
+        peers.push(source);
+    }
+    peers
 }
 
 /// Background effect runner.

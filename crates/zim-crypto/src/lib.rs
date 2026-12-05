@@ -7,15 +7,11 @@
 //!   ratchet is sealed to them as unaddressed [`SealedShare`]s.
 //! - **Roster encryption**: an AEAD key derived from the root ratchet
 //!   ([`EntryRatchet::roster_key`]).
-//!
-//! The classical X25519 + AES-KW [`RatchetShare`] is still what manifests
-//! carry; it is deleted when the manifest switches to [`SealedShare`].
 
 mod jwt;
 mod kem;
 mod keys;
 mod ratchet;
-mod ratchet_share;
 mod sealed_share;
 mod secret;
 
@@ -25,8 +21,7 @@ pub use kem::{
     KemError, KemPublicKey, KemSecretKey, SignedKemKey, KEM_CIPHERTEXT_SIZE, KEM_PUBLIC_KEY_SIZE,
     KEM_SHARED_SECRET_SIZE,
 };
-pub use keys::{PrivateKey, PublicKey, SharingPrivateKey, SharingPublicKey};
+pub use keys::{PrivateKey, PublicKey};
 pub use ratchet::{EntryId, EntryRatchet};
-pub use ratchet_share::{RatchetShare, RatchetShareError};
 pub use sealed_share::{RootGrant, SealedShare, SealedShareError, VaultNonce};
 pub use secret::{Secret, SecretError, BLAKE3_HASH_SIZE};

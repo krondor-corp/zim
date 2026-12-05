@@ -1,20 +1,22 @@
 # Vault Architecture
 
 A vault is an immutable manifest history plus encrypted filesystem content.
-Opening one combines the current manifest, the local shareholder key, a
+Opening one combines the current manifest, the local member key, a
 decrypted working tree, blob storage, and a history index.
 
 ## Boundaries
 
 - `zim-core` defines `Vault<B, L>` over the `BlobStore` and `VaultLog` traits,
-  along with manifests, filesystem entries, shares, pins, and operations.
+  along with manifests, filesystem entries, shares, rosters, pins, operations,
+  and the validation rules every member applies (`vault::validate`).
 - `zim-peer` supplies native blob and log implementations, iroh transport, and
   synchronization coordination.
 - `zim` supplies daemon orchestration, DID resolution, HTTP operations, and
   optional long-lived FUSE writers.
-- `zim-hub` mirrors signed manifests and ciphertext without opening vaults or
-  recovering their secrets, except a vault its owner publishes through the
-  hub's gateway (see [Sharing](sharing.md#publishing-through-the-hub)).
+- `zim-hub` mirrors manifests and ciphertext without opening vaults. It cannot
+  read a manifest's roster, so it cannot tell who the members are or check an
+  author. The exception is a vault a member publishes through the hub's
+  gateway (see [Sharing](sharing.md#publishing-through-the-hub)).
 
 `zim-peer::Vault<L>` is only an alias for
 `zim_core::vault::Vault<BlobsProvider, L>`; there is one vault abstraction.
@@ -22,11 +24,13 @@ decrypted working tree, blob storage, and a history index.
 ## Lifecycle
 
 1. Load the canonical manifest link from `VaultLog`.
-2. Verify the signed manifest and recover the local recipient's vault secret.
+2. Open the manifest: trial-decrypt the shares with the local key, decrypt the
+   roster, and check the signature.
 3. Decrypt the filesystem into a mutable working tree.
 4. Apply filesystem operations in memory.
 5. Save encrypted content and a newly signed manifest.
-6. Append its link to `VaultLog` and announce the new head to shareholders.
+6. Append its link to `VaultLog` and announce the new head to every roster
+   member and sync peer.
 
 Ordinary HTTP operations reopen the canonical head per request. A FUSE mount
 retains an `Arc<RwLock<Vault<...>>>` so mounted writes share one writer.
@@ -46,6 +50,7 @@ through a mounted handle sweeps it into its own save.
 |---|---|
 | [Data Model](data-model.md) | Vault identity, manifests, working trees, and save lifecycle |
 | [Storage](storage.md) | Blob abstraction, encrypted content, metadata packs, and pins |
+| [Manifest Format And Validation](manifest.md) | Manifest v2 layout, sealed shares, the encrypted roster, and the validation rules |
 | [History](history.md) | Manifest chains, heads, forks, operations, and conflict handling |
-| [Sharing](sharing.md) | Shareholders, routing, revocation, and acceptance policies |
+| [Sharing](sharing.md) | Members, sync peers, revocation, and acceptance policies |
 | [Synchronization](synchronization.md) | Announcements, pulls, chain verification, and reconciliation |

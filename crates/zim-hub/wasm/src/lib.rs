@@ -125,6 +125,8 @@ mod fs;
 #[cfg(target_arch = "wasm32")]
 pub use fs::WasmFs;
 #[cfg(target_arch = "wasm32")]
+mod labels;
+#[cfg(target_arch = "wasm32")]
 mod read;
 #[cfg(target_arch = "wasm32")]
 pub use read::BLOB_PENDING;

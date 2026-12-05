@@ -16,7 +16,6 @@ use zim_peer::VaultLog;
 // Shared wire types — mirrored by `zim_api::hub::vault::LogRequest`.
 use zim_api::hub::vault::{LogEntry, LogQuery, LogResponse};
 
-use crate::access::can_access_vault;
 use crate::http::auth::RequireUser;
 use crate::state::AppState;
 
@@ -27,15 +26,12 @@ const DEFAULT_LIMIT: u64 = 20;
 
 pub async fn handler(
     State(state): State<AppState>,
-    RequireUser(user): RequireUser,
+    RequireUser(_user): RequireUser,
     Path(vault_id): Path<VaultId>,
     Query(q): Query<LogQuery>,
 ) -> Response {
-    if !can_access_vault(&state, &user, vault_id).await {
-        return (StatusCode::NOT_FOUND, "vault not found").into_response();
-    }
-    // Read straight from coord.log() — the hub doesn't have a
-    // Share, so the Vault-opener path can't be used.
+    // Read straight from coord.log() — the hub holds no share, so the
+    // Vault-opener path can't be used.
     let log = state.peer.coord().log();
     let top = match q.from {
         Some(h) => h,

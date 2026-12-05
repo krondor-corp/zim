@@ -20,7 +20,7 @@
 //! the log query.
 
 use zim_core::blobs::BlobStore;
-use zim_core::fs::{ConflictFile, Fs, FsError, Manifest, MergeResult, OpsLog};
+use zim_core::fs::{ConflictFile, Fs, FsError, Manifest, ManifestError, MergeResult, OpsLog};
 use zim_core::linked_data::{BlockEncoded, Link};
 use zim_crypto::PrivateKey;
 
@@ -30,8 +30,7 @@ use zim_crypto::PrivateKey;
 ///
 /// `initial_ops` is prepended (used to include the head Fs's *unsaved*
 /// pending ops). Walks stop on three conditions: reaching `ancestor_link`,
-/// reaching genesis, or hitting a version where `secret_key` isn't a
-/// share-holder (further history is unreadable so it's pointless to
+/// reaching genesis, or hitting a version `secret_key` holds no share in (further history is unreadable so it's pointless to
 /// keep walking).
 pub async fn collect_ops_since<B: BlobStore>(
     start_link: &Link,
@@ -55,16 +54,20 @@ pub async fn collect_ops_since<B: BlobStore>(
 
         let manifest = blobs.get_cbor::<Manifest, _>(&link).await?;
 
-        if manifest.get_share(&secret_key.public()).is_none() {
-            tracing::debug!(
-                "collect_ops_since: stopping at link {} - no share for current user",
-                link.hash()
-            );
-            break;
-        }
         // Root key at this version: our sealed ratchet state, advanced to
-        // this manifest's height.
-        let secret = manifest.root_ratchet_for(secret_key)?.key();
+        // this manifest's height. A version we hold no share in ends the
+        // walk — history before our grant stays unreadable.
+        let secret = match manifest.open(secret_key) {
+            Ok(open) => open.root_ratchet.key(),
+            Err(ManifestError::NotAMember) => {
+                tracing::debug!(
+                    "collect_ops_since: stopping at link {} - no share for current user",
+                    link.hash()
+                );
+                break;
+            }
+            Err(e) => return Err(e.into()),
+        };
 
         if *manifest.ops() != Link::default() {
             let encrypted = blobs.get(&manifest.ops().hash()).await?;

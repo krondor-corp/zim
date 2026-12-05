@@ -14,7 +14,7 @@ use zim_api::{ApiError, ApiRequest, Client, Url};
 // One definition per endpoint — server serializes, CLI + SPA deserialize.
 pub use zim_api::hub::{
     AdminActionRequest, AdminUser, AdminUsers, AdminUsersRequest, Device, DeviceKind,
-    DevicesRequest, Me, MeRequest, RemoveDeviceRequest, VaultItem, VaultsRequest,
+    DevicesRequest, Me, MeRequest, RemoveDeviceRequest,
 };
 
 /// A [`Client`] rooted at this page's origin. Cheap to build per call —
@@ -51,10 +51,6 @@ pub async fn delete_device(pubkey: &str) -> Result<(), String> {
         pubkey: pubkey.to_string(),
     })
     .await
-}
-
-pub async fn fetch_vaults() -> Result<Vec<VaultItem>, String> {
-    Ok(call(VaultsRequest).await?.vaults)
 }
 
 // ─── Admin (RequireAdmin) ─────────────────────────────────────────────

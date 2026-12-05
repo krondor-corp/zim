@@ -13,8 +13,6 @@ use std::fmt;
 
 use async_trait::async_trait;
 use clap::Args;
-use zim_api::hub::DeviceKind;
-use zim_did::Did;
 use zim_peer::{PeerStore, SqlitePeerStore};
 
 use crate::cli::op::Op;
@@ -61,16 +59,6 @@ impl Op for Sync {
         let self_pk = client.self_pubkey();
         let devices = client.devices().await?;
 
-        // The hub's own DID — the `via` we stamp on browser/web devices so
-        // the daemon reaches them *through* the hub, not by dialing the
-        // browser. Best-effort: if it can't be fetched, web devices fall
-        // back to direct (the old behaviour).
-        let hub_via: Option<Did> = client
-            .did_doc("/.well-known/did.json")
-            .await
-            .ok()
-            .and_then(|doc| Did::parse(&doc.id).ok());
-
         let home = paths::home_dir(None)?;
         let store = SqlitePeerStore::open(&paths::log_file(&home))
             .map_err(|e| SyncError::Contacts(e.to_string()))?;
@@ -92,22 +80,14 @@ impl Op for Sync {
             let identity = d.did();
             let did = identity.to_string();
             let nick = d.nick();
-            // Web/browser devices are reached *via the hub*; daemons are
-            // dialed directly. Your own enrolled devices are trusted, so
-            // they auto-share into the vaults you own.
-            let via = if d.kind == DeviceKind::Web {
-                hub_via.clone()
-            } else {
-                None
-            };
-            // Always upsert (not just for new DIDs): idempotent, and it
-            // keeps `via`/`trusted` current if a device's kind changed or
-            // it predates `via` support. `known` only drives the report.
+            // Your own enrolled devices are trusted, so they auto-share
+            // into the vaults you own. Always upsert (not just for new
+            // DIDs): idempotent, and it keeps `trusted` current. `known`
+            // only drives the report.
             store
-                .upsert_via(
+                .upsert(
                     &nick,
                     identity,
-                    via,
                     true,
                     Some(format!("hub device ({})", d.kind)),
                 )

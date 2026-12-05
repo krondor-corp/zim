@@ -19,7 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 use zim_core::vault::{Head, VaultId};
-use zim_crypto::{PublicKey, SignedKemKey};
+use zim_crypto::SignedKemKey;
 
 // ─── Head ───────────────────────────────────────────────────────────
 
@@ -150,16 +150,13 @@ pub struct KemKeyReply {
 /// receiver's [`AcceptPolicy`](crate::AcceptPolicy); a known vault
 /// fast-forwards.
 ///
-/// `recipient` is the shareholder this push is *for* — equal to the
-/// dialed peer for a direct share, but a hosted client (e.g. a browser
-/// key) when the dialed peer is that client's relay. A relay needs it to
-/// know whose storage the push is destined for; a direct peer's policy
-/// ignores it (the recipient is itself).
+/// It names no recipient: a peer pushes to every sync peer and member
+/// in the vault's roster, and a peer that holds the vault for others
+/// (a hub) keeps no list of whom it holds it for.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeadAdvanced {
     pub vault_id: VaultId,
     pub head: Head,
-    pub recipient: PublicKey,
 }
 
 // ─── Ack ────────────────────────────────────────────────────────────

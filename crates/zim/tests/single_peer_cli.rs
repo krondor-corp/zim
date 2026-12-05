@@ -84,6 +84,22 @@ fn run(home: &TempDir, args: &[&str]) -> (String, String) {
     (stdout, stderr)
 }
 
+/// Run a command that is expected to be refused; returns its stderr.
+fn run_refused(home: &TempDir, args: &[&str]) -> String {
+    let output = Command::new(bin())
+        .env("ZIM_HOME", home.path())
+        .env("ZIM_LOG", "warn")
+        .arg("--plain")
+        .args(args)
+        .output()
+        .expect("spawn cli");
+    assert!(
+        !output.status.success(),
+        "command should have been refused: zim {args:?}"
+    );
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
 fn run_with_stdin(home: &TempDir, args: &[&str], stdin: &[u8]) -> (String, String) {
     let mut child = Command::new(bin())
         .env("ZIM_HOME", home.path())
@@ -224,6 +240,20 @@ fn single_peer_round_trip() {
         ls_after_rm_json["items"].as_array().unwrap().is_empty(),
         "ls after rm: {ls_after_rm}"
     );
+
+    // rename — the name is this daemon's own label, so renaming writes
+    // no new version, and the vault answers to the new name at once.
+    let (head_before, _) = run(&home, &["vault", "head", "demo"]);
+    let (renamed, _) = run(&home, &["vault", "rename", "demo", "work notes"]);
+    let renamed_json: serde_json::Value = serde_json::from_str(renamed.trim()).expect("rename");
+    assert_eq!(renamed_json["previous"], "demo", "rename: {renamed}");
+    assert_eq!(renamed_json["name"], "work notes", "rename: {renamed}");
+    let (vaults_renamed, _) = run(&home, &["vault", "list"]);
+    let listed: Vec<serde_json::Value> =
+        serde_json::from_str(vaults_renamed.trim()).expect("vaults json");
+    assert_eq!(listed[0]["name"], "work notes", "vaults: {vaults_renamed}");
+    let (head_renamed, _) = run(&home, &["vault", "head", "work notes"]);
+    assert_eq!(head_renamed, head_before, "a rename is not a new version");
 }
 
 /// The DIDs a vault is sealed to, from `zim vault shares list` JSON.
@@ -260,6 +290,56 @@ fn an_unpaired_daemon_seals_new_vaults_to_itself_only() {
     // `--private` is accepted either way.
     run(&home, &["vault", "create", "diary", "--private"]);
     assert_eq!(share_dids(&home, "diary").len(), 1);
+}
+
+#[test]
+fn alice_shares_with_carols_daemon_only_once_they_are_paired() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let port = 17197;
+    write_config(&home, port);
+    let _daemon = spawn_daemon(&home, port);
+    wait_for_port(port, Duration::from_secs(10));
+    run(&home, &["vault", "create", "notes", "--private"]);
+
+    // Carol sends Alice her daemon's did:key and nothing else.
+    let carol = zim_crypto::PrivateKey::generate();
+    let carols_did = zim_did::Did::from_key(&carol.public()).to_string();
+
+    // A bare did:key carries no key agreement key, so there is nothing
+    // to seal a share to: Alice is told to pair first.
+    let refused = run_refused(&home, &["vault", "shares", "add", "notes", &carols_did]);
+    assert!(refused.contains("pair with this peer first"), "{refused}");
+    assert_eq!(share_dids(&home, "notes").len(), 1);
+
+    // Alice pairs while Carol's daemon is offline. The contact is
+    // stored, but its key could not be fetched, and sharing does not
+    // go looking for it.
+    run(&home, &["peers", "add", "carol", &carols_did]);
+    let refused = run_refused(&home, &["vault", "shares", "add", "notes", "carol"]);
+    assert!(
+        refused.contains("no key agreement key stored for peer `carol`"),
+        "{refused}"
+    );
+    assert_eq!(share_dids(&home, "notes").len(), 1);
+
+    // Carol sends the signed key along, Alice pairs again with it, and
+    // the share by contact goes through.
+    let carols_kem_key = carol.signed_kem_key().to_string();
+    run(
+        &home,
+        &[
+            "peers",
+            "add",
+            "carol",
+            &carols_did,
+            "--kem-key",
+            &carols_kem_key,
+        ],
+    );
+    run(&home, &["vault", "shares", "add", "notes", "carol"]);
+    let shares = share_dids(&home, "notes");
+    assert_eq!(shares.len(), 2);
+    assert!(shares.contains(&carols_did), "{shares:?}");
 }
 
 /// Alice's daemon with a `notes` vault holding `/todo.md` at three

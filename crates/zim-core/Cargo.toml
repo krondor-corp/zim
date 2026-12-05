@@ -15,9 +15,6 @@ path = "src/lib.rs"
 
 [dependencies]
 zim-crypto = { path = "../zim-crypto", version = "0.1.1" }
-# `Did` in shares/entries. zim-did is pure (types + codec + resolver
-# trait); the HTTP resolver lives in zim-api.
-zim-did = { path = "../zim-did", version = "0.1.1" }
 futures = { workspace = true }
 
 # Core (always present)
@@ -40,9 +37,6 @@ tracing = { workspace = true }
 cid = { workspace = true }
 ipld-core = { workspace = true }
 multihash = "0.19"
-
-# Randomness (genesis nonce) — wasm_js backend for WASM targets
-getrandom = { version = "0.2", features = ["js"] }
 
 # Hashing (always)
 sha2 = "0.10"

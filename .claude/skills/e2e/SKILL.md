@@ -46,6 +46,12 @@ is already scoped to it).
   `./bin/dev hub enroll`), NOT instantly at login. If web↔local looks stuck,
   re-run enroll and wait.
 
+**Sharing needs pairing.** A daemon is shared with as a contact, by nick,
+and the contact must hold the peer's signed KEM key. `./bin/dev seed` and
+`make e2e` pair every node with `peers add --kem-key`. If you add a peer by
+hand while it is down, run `peers add` for it again once it is up before
+`vault shares add`; a bare `did:key` that is not a contact is refused.
+
 ## E2E Test Flow (Track A — local p2p, no docker)
 
 **Fast path: `make e2e`** runs the `zim-e2e` crate: a hermetic one-shot

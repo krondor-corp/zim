@@ -244,8 +244,10 @@ impl Harness {
             .ok_or_else(|| anyhow!("fixture references unknown node '{nick}'"))
     }
 
-    /// Peer plumbing: init each node, cross-add address books, and
-    /// cross-introduce direct EndpointAddrs so local dials skip discovery.
+    /// Peer plumbing: init each node, pair every node with every other
+    /// (each contact carries the peer's signed KEM key, so a vault can
+    /// be shared with it by nick), and cross-introduce direct
+    /// EndpointAddrs so local dials skip discovery.
     pub fn wire_peers(&self) -> Result<()> {
         let client = reqwest::blocking::Client::new();
         for node in &self.nodes {
@@ -257,7 +259,12 @@ impl Harness {
                     continue;
                 }
                 let b_id = b.id(&self.zim_bin)?;
-                let _ = a.cli(&self.zim_bin, &["peers", "add", &b.nick, &b_id], None);
+                let b_kem_key = b.kem_key()?;
+                a.cli(
+                    &self.zim_bin,
+                    &["peers", "add", &b.nick, &b_id, "--kem-key", &b_kem_key],
+                    None,
+                )?;
             }
         }
         // Direct introduction: fetch each node's NodeAddr and hand it to

@@ -13,8 +13,17 @@ in the preceding version's roster is the authority to sign the next one.
 The roster is encrypted. Members can read it; a hub, a mirror, or anyone else
 holding the vault's stored bytes cannot see who the members are.
 
-Adding a person represented by a multi-device DID creates a share for each
-resolved device key. New devices do not retroactively gain old vault secrets;
+There are two things a vault can be shared with:
+
+- **An account**, named by its `did:web`. Its document lists the account's
+  devices, each with a key agreement key that the device signed. If any listed
+  device lacks one, the share is refused for the whole account.
+- **A paired daemon**, named by the contact made with `zim peers add`. Pairing
+  fetches the daemon's signed key agreement key once and stores it. A bare
+  `did:key` that has not been paired is not a share target: it names an
+  identity and carries no key to encrypt to.
+
+Adding an account creates a share for each of its device keys. New devices do not retroactively gain old vault secrets;
 an existing member must explicitly grant them access. A member added at one
 version cannot open earlier ones.
 

@@ -15,9 +15,9 @@ use crate::daemon::api::v0::vault::share::ShareRequest;
 pub struct Add {
     /// Vault id or name.
     pub target: String,
-    /// Peer nick (from `zim peers list`) or DID URL
-    /// (`did:key:z…` / `did:web:…`). Browser-resident keys are
-    /// distinguished by DID method now, not a `--non-dialable` flag.
+    /// A paired peer's nick (from `zim peers list`), or an account's
+    /// `did:web:…`. A daemon has to be paired first (`zim peers add`):
+    /// a bare `did:key` that is not one of your peers is refused.
     pub peer: String,
 }
 

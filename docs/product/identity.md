@@ -26,10 +26,19 @@ so it is distributed, always signed by the identity key it belongs to:
 - **Hub enrollment** registers it. The hub checks the signature, stores it,
   and publishes it in the account's `did:web` document under `keyAgreement`
   and in the device roster. The hub's own document lists the hub's key.
-- **Daemons** ask each other for it over the peer connection and cache the
-  answer with the contact. A contact can also be added with the key attached.
+- **Pairing daemons** (`zim peers add`) fetches it once over the peer
+  connection, checks the signature, and stores it with the contact. A contact
+  can also be added with the key attached. If the peer was unreachable, the
+  contact is stored without a key and pairing has to be run again before a
+  vault can be shared with it.
 - **`did:web` resolution** returns each device's identity key paired with its
-  key agreement key. An entry not signed by its device is ignored.
+  key agreement key. Every listed device must have one that it signed. A
+  document that lists a device without it, or with an entry that does not
+  verify, is rejected as a whole; no device of that account is shared with.
+
+A bare `did:key` names an identity key and nothing else, so it is not
+something a vault can be shared to on its own. A daemon is shared with as a
+paired contact; an account is shared with by its `did:web`.
 
 Whoever seals to a key agreement key first verifies that signature against the
 identity they meant to share with. The hub passes keys on; it cannot substitute

@@ -10,8 +10,9 @@ use crate::daemon::api::client::ApiRequest;
 use crate::ServiceState;
 
 /// How long `peers add` waits for the new contact to answer with its
-/// KEM key. Short: adding an offline peer must stay quick, and the key
-/// is fetched again at share time.
+/// KEM key. Short: adding an offline peer must stay quick. A contact
+/// added without the key cannot be shared with until `peers add` is run
+/// again with the peer reachable (or with the key attached).
 const KEM_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -77,9 +78,10 @@ pub async fn handler(
         .await
         .map_err(|e| AddError::Storage(e.to_string()))?;
 
-    // Learn the contact's KEM key now if we can: inline, else by asking
-    // the peer. Best-effort — an offline peer is still a valid contact,
-    // and the key is fetched again when a vault is shared to it.
+    // Pairing is where the contact's KEM key is learned and checked:
+    // inline, else by asking the peer. An offline peer is still a valid
+    // contact, but nothing is shared with it until a later `peers add`
+    // gets the key. Sharing never fetches it.
     let kem_pk = match (inline, identity.pubkey()) {
         (Some(kem_pk), _) => Some(kem_pk),
         (None, Some(peer)) => {

@@ -100,7 +100,7 @@ impl fmt::Display for AddOutput {
                 f,
                 "\n  {}",
                 ui::dim(
-                    "KEM key not fetched yet (peer unreachable) — it is fetched when you share"
+                    "peer unreachable, so its KEM key is not stored yet — run this again when it is online before sharing a vault with it"
                 )
             )?;
         }

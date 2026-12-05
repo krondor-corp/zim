@@ -75,11 +75,7 @@ fn scenario(harness: &mut Harness, bin: &std::path::Path, deadline: Duration) ->
     let id_hex = alice.vault_id(bin, VAULT)?;
     let id: VaultId = id_hex.parse().map_err(|_| anyhow!("bad vault id"))?;
     alice.cli(bin, &["vault", "add", VAULT, ENTRY], Some(b"alice's entry"))?;
-    alice.cli(
-        bin,
-        &["vault", "shares", "add", VAULT, &mallory.id(bin)?],
-        None,
-    )?;
+    alice.cli(bin, &["vault", "shares", "add", VAULT, &mallory.nick], None)?;
     // Bob has no daemon: Alice shares to his account, which puts the
     // hub on the vault's sync list and an invite in his inbox.
     alice.cli(bin, &["vault", "shares", "add", VAULT, &bob.did()?], None)?;

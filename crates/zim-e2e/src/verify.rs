@@ -266,8 +266,7 @@ pub fn fork_loop(harness: &Harness, rounds: u32, deadline: Duration) -> Result<(
     // Minimal world: one shared vault, converged.
     a.cli(bin, &["vault", "create", "forky"], None)?;
     a.cli(bin, &["vault", "add", "forky", "/seed.md"], Some(b"seed"))?;
-    let b_key = b.id(bin)?;
-    a.cli(bin, &["vault", "shares", "add", "forky", &b_key], None)?;
+    a.cli(bin, &["vault", "shares", "add", "forky", &b.nick], None)?;
     let forky = &a.vault_id(bin, "forky")?;
     heads_converge(a, b, bin, forky, deadline)?;
     println!("seeded + converged; starting {rounds} fork rounds");

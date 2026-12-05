@@ -19,7 +19,7 @@ use std::cell::RefCell;
 use argon2::{Algorithm, Argon2, Params, Version};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
-use zim_crypto::{PrivateKey, Secret, SecretShare};
+use zim_crypto::{PrivateKey, Secret};
 
 thread_local! {
     pub(crate) static SESSION_KEY: RefCell<Option<PrivateKey>> = const { RefCell::new(None) };
@@ -72,9 +72,6 @@ enum Envelope {
     /// T-008 public path: per-blob `Secret` is in the envelope as hex.
     /// Anonymous viewers — no session key required.
     Public { secret: String },
-    /// T-001 member-viewer path: per-blob `Secret` is sealed inside a
-    /// `SecretShare` for the viewer's `PublicKey`. Requires `loadKeyFromSession`.
-    Sealed { share: String },
 }
 
 #[wasm_bindgen(js_name = decryptBlob)]
@@ -82,27 +79,11 @@ pub fn decrypt_blob(envelope_json: &str, ciphertext: &[u8]) -> Result<Vec<u8>, J
     let envelope: Envelope = serde_json::from_str(envelope_json)
         .map_err(|e| JsError::new(&format!("invalid envelope JSON: {e}")))?;
 
-    let secret: Secret = match envelope {
-        Envelope::Public { secret } => {
-            let bytes = hex::decode(&secret)
-                .map_err(|e| JsError::new(&format!("invalid public secret hex: {e}")))?;
-            Secret::from_slice(&bytes)
-                .map_err(|e| JsError::new(&format!("invalid public secret bytes: {e}")))?
-        }
-        Envelope::Sealed { share } => {
-            let share = SecretShare::from_hex(&share)
-                .map_err(|e| JsError::new(&format!("invalid share: {e}")))?;
-            SESSION_KEY.with(|cell| {
-                let borrow = cell.borrow();
-                let key = borrow.as_ref().ok_or_else(|| {
-                    JsError::new("no session key loaded; call loadKeyFromSession first")
-                })?;
-                share
-                    .recover(key)
-                    .map_err(|e| JsError::new(&format!("share recover failed: {e}")))
-            })?
-        }
-    };
+    let Envelope::Public { secret } = envelope;
+    let bytes = hex::decode(&secret)
+        .map_err(|e| JsError::new(&format!("invalid public secret hex: {e}")))?;
+    let secret = Secret::from_slice(&bytes)
+        .map_err(|e| JsError::new(&format!("invalid public secret bytes: {e}")))?;
 
     secret
         .decrypt(ciphertext)
@@ -328,8 +309,7 @@ pub fn encrypt_key_blob(password: &str) -> Result<KeyBlob, JsError> {
 }
 
 /// Unlock a stored identity-vault blob with the viewer's password. On
-/// success the recovered Ed25519 secret is loaded into the session and
-/// [`decrypt_blob`] becomes usable for the `Sealed` envelope variant.
+/// success the recovered Ed25519 secret is loaded into the session.
 ///
 /// Errors on wrong password (AEAD auth-tag mismatch), malformed blob, or
 /// KDF/length issues.

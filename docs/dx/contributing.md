@@ -103,7 +103,7 @@ See `crates/zim-core/tests/conflict_resolution.rs` for the canonical example of 
 ### File Naming Conventions
 
 - Use `snake_case` for all file names (standard Rust convention)
-- Example: `mount_inner.rs`, `secret_share.rs`, `blobs_store.rs`
+- Example: `mount_inner.rs`, `sealed_share/mod.rs`, `blobs_store.rs`
 - Module files use `mod.rs` or the module name directly
 
 ### Naming Philosophy

@@ -108,7 +108,7 @@ impl VaultMirror {
 #[cfg(test)]
 mod tests {
     use zim_core::linked_data::Hash;
-    use zim_crypto::{EntryRatchet, PrivateKey};
+    use zim_crypto::{EntryRatchet, PrivateKey, VaultNonce};
 
     use super::*;
     use crate::test_fixtures::{enroll_daemon, user};
@@ -118,7 +118,8 @@ mod tests {
     }
 
     fn grant_to(hub: &PrivateKey) -> SealedShare {
-        SealedShare::seal(&EntryRatchet::seed(), 0, &hub.kem().public(), b"site").unwrap()
+        let site_nonce = VaultNonce::generate();
+        SealedShare::seal(&EntryRatchet::seed(), 0, &hub.kem().public(), &site_nonce).unwrap()
     }
 
     #[tokio::test]

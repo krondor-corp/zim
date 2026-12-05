@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::linked_data::{BlockEncoded, CodecError, Link};
 use zim_crypto::{
     EntryRatchet, PrivateKey, PublicKey, SealedShare, SealedShareError, SecretError, Signature,
+    VaultNonce,
 };
 
 use super::content_store::Metadata;
@@ -84,7 +85,7 @@ pub struct ManifestBody {
     /// Random salt minted at genesis and carried forward verbatim by
     /// every save. Makes the genesis hash (the vault id) unique and is
     /// the context every share is sealed under.
-    pub nonce: [u8; 16],
+    pub nonce: VaultNonce,
     /// Height in the version chain (0 at genesis).
     pub height: u64,
     /// Link to the previous manifest version. Default for genesis.
@@ -107,11 +108,9 @@ pub struct ManifestBody {
 impl ManifestBody {
     /// A genesis body: fresh nonce, height 0, nothing linked yet.
     pub fn genesis(root: Link) -> Self {
-        let mut nonce = [0u8; 16];
-        getrandom::getrandom(&mut nonce).expect("os rng");
         Self {
             version: MANIFEST_VERSION,
-            nonce,
+            nonce: VaultNonce::generate(),
             height: 0,
             previous: Link::default(),
             root,
@@ -290,7 +289,7 @@ impl Manifest {
         self.body.version
     }
 
-    pub fn nonce(&self) -> &[u8; 16] {
+    pub fn nonce(&self) -> &VaultNonce {
         &self.body.nonce
     }
 

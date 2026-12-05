@@ -38,9 +38,6 @@ cid = { workspace = true }
 ipld-core = { workspace = true }
 multihash = "0.19"
 
-# Randomness (genesis nonce) — wasm_js backend for WASM targets
-getrandom = { version = "0.2", features = ["js"] }
-
 # Hashing (always)
 sha2 = "0.10"
 blake3 = "1.5"

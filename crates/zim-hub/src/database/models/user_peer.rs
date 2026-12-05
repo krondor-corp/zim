@@ -2,7 +2,7 @@ use serde::Serialize;
 use uuid::Uuid;
 use zim_crypto::{PublicKey, SignedKemKey};
 
-use crate::database::types::DbUuid;
+use crate::database::types::{DbSignedKemKey, DbUuid};
 use crate::database::Database;
 
 /// Device-class tag. Stored as TEXT in the `user_peers.kind` column.
@@ -62,9 +62,9 @@ pub struct UserPeer {
     /// RFC 7638 JWK thumbprint — `None` for rows enrolled before the
     /// thumbprint migration. These peers use the pubkey-hex JWT path.
     peer_thumbprint: Option<String>,
-    /// The device's X-Wing public key, signed by `peer_pubkey` — text
-    /// form of [`SignedKemKey`]. Verified at enrollment.
-    kem_key: String,
+    /// The device's X-Wing public key, signed by `peer_pubkey`.
+    /// Verified at enrollment.
+    kem_key: DbSignedKemKey,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -74,7 +74,7 @@ pub struct UserPeerListItem {
     label: Option<String>,
     kind: String,
     created_at: String,
-    kem_key: String,
+    kem_key: DbSignedKemKey,
 }
 
 impl UserPeerListItem {
@@ -99,9 +99,10 @@ impl UserPeerListItem {
     pub fn created_at(&self) -> &str {
         &self.created_at
     }
-    /// The device's signed KEM key. `None` only for a corrupt row.
-    pub fn kem_key(&self) -> Option<SignedKemKey> {
-        self.kem_key.parse().ok()
+    /// The device's signed KEM key. A row whose key does not decode
+    /// never gets this far: reading it is an error.
+    pub fn kem_key(&self) -> &SignedKemKey {
+        &self.kem_key
     }
 }
 
@@ -159,7 +160,7 @@ impl UserPeer {
         .bind(label)
         .bind(kind.as_str())
         .bind(thumbprint)
-        .bind(kem_key.to_string())
+        .bind(DbSignedKemKey::from(kem_key.clone()))
         .fetch_one(&**db)
         .await
     }
@@ -280,13 +281,55 @@ mod tests {
         for row in &roster {
             let owner = row.peer_pubkey().unwrap();
             let signer = if owner == web.public() { &web } else { &laptop };
-            let kem_key = row.kem_key().expect("kem key parses");
-            assert_eq!(*kem_key.verify(&owner).unwrap(), signer.kem().public());
+            assert_eq!(
+                *row.kem_key().verify(&owner).unwrap(),
+                signer.kem().public()
+            );
         }
         let web_row = roster
             .iter()
             .find(|r| r.peer_pubkey() == Some(web.public()))
             .unwrap();
-        assert!(web_row.kem_key().unwrap().verify(&laptop.public()).is_err());
+        assert!(web_row.kem_key().verify(&laptop.public()).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_device_row_with_a_corrupt_kem_key_is_an_error_not_a_keyless_device() {
+        let db = Database::in_memory().await;
+        let bob = user(&db, "bob").await;
+
+        // Bob enrolls his laptop.
+        let laptop = PrivateKey::generate();
+        UserPeer::create(
+            bob.id(),
+            &laptop.public(),
+            &laptop.signed_kem_key(),
+            None,
+            PeerKind::Daemon,
+            &db,
+        )
+        .await
+        .unwrap();
+
+        // Something truncates the stored key.
+        sqlx::query("UPDATE user_peers SET kem_key = ? WHERE peer_pubkey = ?")
+            .bind(vec![7u8; 12])
+            .bind(laptop.public().to_hex())
+            .execute(&*db)
+            .await
+            .unwrap();
+
+        // The roster does not hand out a device with no key, or with a
+        // key that was never signed: reading the row fails.
+        let roster = UserPeer::list_for_user(bob.id(), &db).await;
+        assert!(
+            matches!(roster, Err(sqlx::Error::ColumnDecode { .. })),
+            "{roster:?}"
+        );
+        let found = UserPeer::find_by_pubkey(&laptop.public(), &db).await;
+        assert!(
+            matches!(found, Err(sqlx::Error::ColumnDecode { .. })),
+            "{found:?}"
+        );
     }
 }

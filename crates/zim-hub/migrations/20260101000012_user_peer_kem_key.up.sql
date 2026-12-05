@@ -3,9 +3,9 @@
 -- it; the hub publishes it in the account's did:web document
 -- (`keyAgreement`) and in the device roster.
 --
--- `kem_key` is the unpadded base64url of `kem_pk (1216) || signature
--- (64)` — `zim_crypto::SignedKemKey`'s text form. The hub verifies the
--- signature at enrollment and never needs to parse it again.
+-- `kem_key` is a BLOB of the raw bytes `kem_pk (1216) || signature
+-- (64)` — a `zim_crypto::SignedKemKey`. The hub verifies the signature
+-- at enrollment. A row whose value does not decode is an error on read.
 --
 -- Clean slate: a device enrolled before this migration has no KEM key
 -- and cannot be shared to, so existing enrollments are dropped and
@@ -20,7 +20,7 @@ CREATE TABLE user_peers (
     created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     kind            TEXT NOT NULL DEFAULT 'daemon',
     peer_thumbprint TEXT,
-    kem_key         TEXT NOT NULL
+    kem_key         BLOB NOT NULL
 );
 
 CREATE INDEX user_peers_user_idx ON user_peers(user_id);

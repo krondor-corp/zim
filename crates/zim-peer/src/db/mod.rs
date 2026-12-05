@@ -6,8 +6,10 @@
 
 mod client;
 mod error;
+mod kem_public_key;
 mod migrations;
 
 pub(crate) use client::Database;
 pub use error::DatabaseError;
 pub(crate) use error::Result;
+pub(crate) use kem_public_key::DbKemPublicKey;

@@ -28,5 +28,5 @@ pub use kem::{
 pub use keys::{PrivateKey, PublicKey, SharingPrivateKey, SharingPublicKey};
 pub use ratchet::{EntryId, EntryRatchet};
 pub use ratchet_share::{RatchetShare, RatchetShareError};
-pub use sealed_share::{RootGrant, SealedShare, SealedShareError};
+pub use sealed_share::{RootGrant, SealedShare, SealedShareError, VaultNonce};
 pub use secret::{Secret, SecretError, BLAKE3_HASH_SIZE};

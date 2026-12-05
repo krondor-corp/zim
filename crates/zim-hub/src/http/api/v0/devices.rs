@@ -47,7 +47,7 @@ fn device_of(r: &UserPeerListItem) -> Option<Device> {
     Some(Device {
         did: Some(zim_did::Did::from_key(&pubkey)),
         pubkey,
-        kem_key: r.kem_key()?,
+        kem_key: r.kem_key().clone(),
         label: r.label().map(str::to_string),
         kind: r.peer_kind()?.into(),
         created_at: chrono::NaiveDateTime::parse_from_str(r.created_at(), "%Y-%m-%dT%H:%M:%SZ")

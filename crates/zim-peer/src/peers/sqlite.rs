@@ -14,7 +14,7 @@ use zim_did::Did;
 
 use std::path::Path;
 
-use crate::db::{Database, DatabaseError};
+use crate::db::{Database, DatabaseError, DbKemPublicKey};
 use crate::peers::{PeerEntry, PeerStore, PeerStoreError};
 
 type StoreError = PeerStoreError<DatabaseError>;
@@ -92,7 +92,7 @@ type ContactRow = (
     i64,
     Option<String>,
     Option<String>,
-    Option<Vec<u8>>,
+    Option<DbKemPublicKey>,
 );
 
 /// Map a `(nick, did, trusted, added_at, notes, via, kem_pk)` row into a
@@ -111,20 +111,11 @@ fn row_to_entry(
     };
     let identity = parse(&did)?;
     let via = via.as_deref().map(parse).transpose()?;
-    let kem_pk = kem_pk
-        .as_deref()
-        .map(KemPublicKey::try_from)
-        .transpose()
-        .map_err(|e| {
-            PeerStoreError::Backend(DatabaseError::Deserialize(anyhow::anyhow!(
-                "contact `{nick}` has a corrupt KEM key: {e}"
-            )))
-        })?;
     Ok(PeerEntry {
         nick,
         identity,
         via,
-        kem_pk,
+        kem_pk: kem_pk.map(Into::into),
         trusted,
         added_at,
         notes,
@@ -192,7 +183,7 @@ impl PeerStore for SqlitePeerStore {
         let changed = conn
             .execute(
                 "UPDATE contacts SET kem_pk = ?1 WHERE did = ?2",
-                params![kem_pk.to_bytes().as_slice(), identity.to_string()],
+                params![DbKemPublicKey::from(kem_pk.clone()), identity.to_string()],
             )
             .map_err(backend)?;
         if changed == 0 {
@@ -344,6 +335,43 @@ mod tests {
         assert!(matches!(
             store.set_kem_pk(&did_key(), &bob.kem().public()).await,
             Err(PeerStoreError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_contact_whose_stored_kem_key_is_corrupt_fails_to_load() {
+        // Alice has paired with Bob and holds his key.
+        let store = SqlitePeerStore::in_memory().unwrap();
+        let bob = zim_crypto::PrivateKey::generate();
+        let bob_did = Did::from_key(&bob.public());
+        store
+            .upsert("bob", bob_did.clone(), false, None)
+            .await
+            .unwrap();
+        store
+            .set_kem_pk(&bob_did, &bob.kem().public())
+            .await
+            .unwrap();
+
+        // Something truncates the stored key.
+        store
+            .db
+            .conn()
+            .execute(
+                "UPDATE contacts SET kem_pk = ?1 WHERE nick = 'bob'",
+                params![vec![7u8; 12]],
+            )
+            .unwrap();
+
+        // Bob does not come back as a contact with no key, which would
+        // read as "pair again": the row is reported as broken.
+        assert!(matches!(
+            store.get("bob").await,
+            Err(PeerStoreError::Backend(_))
+        ));
+        assert!(matches!(
+            store.list().await,
+            Err(PeerStoreError::Backend(_))
         ));
     }
 

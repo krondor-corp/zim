@@ -84,11 +84,9 @@ async fn did_doc(State(state): State<AppState>, Path(user_id): Path<String>) -> 
     let key_agreement: Vec<KeyAgreement> = peers
         .iter()
         .enumerate()
-        .filter_map(|(i, p)| {
-            Some(KeyAgreement {
-                id: format!("{user_did}#kem-{i}"),
-                signed_kem_key: p.kem_key()?,
-            })
+        .map(|(i, p)| KeyAgreement {
+            id: format!("{user_did}#kem-{i}"),
+            signed_kem_key: p.kem_key().clone(),
         })
         .collect();
 

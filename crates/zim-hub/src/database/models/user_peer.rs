@@ -161,8 +161,14 @@ impl UserPeer {
         .bind(kind.as_str())
         .bind(thumbprint)
         .bind(DbSigned::<KemPublicKey>::from(kem_key.clone()))
-        .fetch_one(&**db)
-        .await
+        // `fetch_all`, not `fetch_one`: the insert commits when its
+        // statement runs to the end, and `fetch_one` stops at the first
+        // row. A process that exits straight after (the dev seeder) then
+        // sometimes loses the row.
+        .fetch_all(&**db)
+        .await?
+        .pop()
+        .ok_or(sqlx::Error::RowNotFound)
     }
 
     /// Look up a peer by its JWK thumbprint. Used by the browser JWT

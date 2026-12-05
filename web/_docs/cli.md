@@ -41,12 +41,13 @@ zim vault rm notes /draft.md              # remove a path
 ## Sharing
 
 Grant another device or account access to a vault by adding its
-identity as a shareholder. A peer can be a `did:key`, a `did:web`
-account (to share into someone's hub), or a nickname from your address
-book.
+identity as a shareholder. A peer can be a `did:web` account (to share
+into someone's hub) or the nickname of a peer you have paired with
+(`zim peers add`). A device's bare `did:key` is not enough: pair with
+it first.
 
 ```bash
-zim vault shares add notes <did-or-nickname>    # grant access
+zim vault shares add notes <account-or-nickname> # grant access
 zim vault shares list notes                     # who can decrypt this vault
 zim vault shares rm notes <did-or-nickname>     # revoke access
 ```
@@ -69,10 +70,12 @@ zim vault unpublish notes
 ## Peers
 
 Your local address book maps nicknames to public keys, so you can use
-names instead of raw keys in `shares` and `sync`.
+names instead of raw keys in `shares` and `sync`. Adding a peer is also
+pairing: it fetches the key a vault shared with that peer is encrypted
+to, so add a peer while it is online before sharing with it.
 
 ```bash
-zim peers add alice <pubkey>    # remember a peer under a nickname
+zim peers add alice <pubkey>    # pair with a peer under a nickname
 zim peers list                  # everyone this device knows
 zim peers ping alice            # round-trip: identity, version, RTT
 zim peers rm alice              # forget a nickname

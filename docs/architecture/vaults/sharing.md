@@ -62,16 +62,29 @@ leave the peer.
 
 ## DID Expansion
 
-The daemon resolves a supplied DID outside the peer protocol. A `did:web`
-identity can expand to several verification methods, producing one member per
-key; when the document names a host (the hub), the host joins the sync list.
-Unsharing a DID removes every key it resolves to. The peer layer handles only
-concrete keys.
+The daemon resolves a supplied DID outside the peer protocol. The peer layer
+handles only concrete keys. There are two resolutions, for two jobs:
 
-Sharing needs the recipient's key agreement key. When none can be found (the
-DID document has no entry the device signed, the contact has none cached, and
-the peer does not answer the `KemKey` request within five seconds), the share
-fails with 409.
+- `zim_did::resolve_reaches` is identity expansion: a DID to the identity keys
+  it names, `Reach { client, host }`. Unsharing uses it (it removes every key
+  the DID resolves to) and so does the daemon's accept policy. It carries no
+  key agreement key.
+- `zim_did::resolve_members` is what sharing uses: an account `did:web` to
+  `{ sign_id, kem_pk }` per listed device, plus the hub that hosts the account,
+  which joins the sync list. Every listed device must have a `keyAgreement`
+  entry that the device signed. One without it, or with an entry that does not
+  verify, fails the resolution (`ResolveError::InvalidDocument`); the share is
+  not made for the remaining devices either.
+
+A bare `did:key` is not a share target. It names an identity key and no key
+agreement key, so `resolve_members` refuses it. A daemon is shared with as a
+paired contact: `zim peers add` fetches the signed key agreement key from the
+peer once, verifies it, and stores it with the contact, and a share to that
+contact (by nick, or by the `did:key` of a contact) uses the stored key. Sharing
+never fetches a key. A `did:key` that is not a contact fails with 409 and a
+"pair with this peer first" message; a contact added while its peer was
+unreachable has no key yet and fails with 409 until `zim peers add` is run
+again with the peer online or with `--kem-key`.
 
 ## Key Agreement Keys
 
@@ -86,8 +99,8 @@ Where a sharer finds a recipient's key:
 
 | Recipient | Source |
 | --- | --- |
-| Account (`did:web`) | `keyAgreement` in the DID document. `zim_did::resolve_reaches` returns each device as `Reach { client, kem, .. }`; `kem` is `None` when the device has no entry it signed. |
-| Daemon (`did:key`) | The contacts `kem_pk` column. It is filled by `zim peers add` (from `--kem-key`, else by asking the peer with the `KemKey` wire request) and by `zim hub peers sync` (from the device roster). `SyncCoordinator::fetch_kem_key` does the ask-and-verify. |
+| Account (`did:web`) | `keyAgreement` in the DID document. `zim_did::resolve_members` returns each device as `{ sign_id, kem_pk }` and rejects a document that lists a device without an entry it signed. |
+| Daemon (a paired contact) | The contacts `kem_pk` column. It is filled at pairing by `zim peers add` (from `--kem-key`, else by asking the peer with the `KemKey` wire request) and by `zim hub peers sync` (from the device roster). `SyncCoordinator::fetch_kem_key` does the ask-and-verify. Nothing fills it at share time. |
 | The hub itself (publishing only; the hub is never a vault member) | `keyAgreement` in `/.well-known/did.json`. |
 
 The hub stores the signed key in `user_peers.kem_key` as a BLOB of its raw

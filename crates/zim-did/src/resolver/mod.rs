@@ -154,10 +154,7 @@ pub async fn resolve_reaches<R: DidResolver + ?Sized>(
             let host = Some(pick_pubkey(&host_doc)?);
             Ok(clients
                 .into_iter()
-                .map(|client| Reach {
-                    client,
-                    host,
-                })
+                .map(|client| Reach { client, host })
                 .collect())
         }
         DidMethod::Other(m) => Err(ResolveError::UnsupportedMethod(m.to_string())),

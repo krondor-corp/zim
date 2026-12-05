@@ -17,12 +17,26 @@ as that device has run `zim hub peers sync`). See
 
 ## Share with someone else
 
-You need the other person's identity — either their device's `did:key`
-or their hub account (`did:web:their-hub`). Add it as a shareholder:
+To share with someone's hub account, you need its identity
+(`did:web:their-hub…`). Add it as a shareholder:
 
 ```bash
 zim vault shares add notes did:web:hub.example.com:u:<account>
 ```
+
+To share with a device that isn't on a hub, pair with it first. Ask its
+owner for the identity that `zim id` prints, add it as a peer while that
+device is online, then share by the nickname you gave it:
+
+```bash
+zim peers add carol did:key:z6Mk…
+zim vault shares add notes carol
+```
+
+Pairing is what fetches the key the vault is encrypted to for that
+device. Sharing straight to a `did:key` you haven't paired with is
+refused. If the device was offline when you added it, run `zim peers
+add` for it again once it's online.
 
 From the browser, use the vault's details panel to see and manage
 shareholders.

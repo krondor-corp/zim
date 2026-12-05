@@ -1,6 +1,8 @@
 pub mod api;
 pub mod auth;
 pub mod canonical_host;
+#[cfg(feature = "dev-login")]
+pub mod dev_peer;
 pub mod gateway;
 pub mod health;
 pub mod html;
@@ -44,7 +46,12 @@ pub fn build_router(state: AppState) -> Router {
         .allow_headers(Any)
         .allow_origin(Any);
 
-    Router::new()
+    let router = Router::new();
+    // Direct address exchange for hermetic test runs; never in release.
+    #[cfg(feature = "dev-login")]
+    let router = router.nest("/_dev", dev_peer::router(state.clone()));
+
+    router
         // Operator / infra surface (unauthenticated).
         .nest("/_status", health::router(state.clone()))
         .nest("/.well-known", well_known::router(state.clone()))

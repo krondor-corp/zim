@@ -41,7 +41,7 @@ dropping a pin here does not imply garbage collection.
 
 ## Download
 
-During shareholder synchronization, missing pinned blobs are requested from
+During member synchronization, missing pinned blobs are requested from
 the shares' reachable peers and from the peer that supplied the chain.
 Downloaded blobs are tagged by the native provider so they remain retained.
 

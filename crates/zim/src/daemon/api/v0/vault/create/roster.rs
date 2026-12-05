@@ -68,8 +68,8 @@ fn is_web(d: &Device) -> bool {
 }
 
 /// Map the hub's device rows to a roster, checking each device's key
-/// agreement key against the device's own identity. The hub relays
-/// those keys; it does not get to vouch for them.
+/// agreement key against the device's own identity. The hub passes
+/// those keys on; it does not get to vouch for them.
 fn account_roster(
     devices: &[Device],
     hub_key: Option<PublicKey>,

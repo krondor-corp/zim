@@ -175,7 +175,7 @@ async fn alice_pairs_laptop_after_approving_on_hub() {
     assert_eq!(peers[0].identity.to_string(), hub.did());
     assert!(
         !peers[0].trusted,
-        "a hub relays; it never holds vault shares"
+        "a hub stores ciphertext; it never holds vault shares"
     );
 }
 

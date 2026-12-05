@@ -1,6 +1,6 @@
 title: Zim
 tagline: End-to-end encrypted peer-to-peer storage
-description: Built on iroh-blobs with ChaCha20-Poly1305 encryption and X25519 secret sharing.
+description: Built on iroh-blobs with ChaCha20-Poly1305 encryption and post-quantum (X-Wing) secret sharing.
 baseurl: ""
 url: ""
 

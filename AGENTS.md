@@ -1,6 +1,6 @@
 # Project Guide
 
-zim: end-to-end encrypted, peer-to-peer storage built on iroh-blobs with ChaCha20-Poly1305 encryption and X25519 secret sharing.
+zim: end-to-end encrypted, peer-to-peer storage built on iroh-blobs with ChaCha20-Poly1305 encryption and post-quantum (X-Wing) secret sharing.
 
 ## Quick Reference
 
@@ -27,7 +27,7 @@ cargo run --bin zim -- --help # Run the CLI
 
 ```
 crates/
-├── zim-crypto/    # Ed25519/X25519 keys, ChaCha20-Poly1305, secret sharing
+├── zim-crypto/    # Ed25519 + X-Wing keys, ChaCha20-Poly1305, sealed shares
 ├── zim-did/       # DIDs: did:key + did:web, documents, resolver trait
 ├── zim-core/      # Core: the vault data model — filesystem, content store, linked data. Iroh-free, wasm-clean
 ├── zim-api/       # Shared HTTP contract + typed client (daemon RPC + hub routes + JWT)

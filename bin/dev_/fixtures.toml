@@ -243,8 +243,10 @@ node = "alice"
 #
 # Node visibility:
 #   - alice: owns demo + notes
-#   - bob:   sees demo via its share after sync (seconds to
-#     ~a minute; the reconcile sweep retries announces)
+#   - bob:   holds demo via its share after sync (seconds to
+#     ~a minute; the reconcile sweep retries announces). Vault names
+#     are local labels, so bob lists it as `vault-<first 8 hex of the
+#     id>` until `zim vault rename`; checks across nodes go by vault id.
 #
 # FUSE (if available):
 #   - demo mounts at data/mnt-demo on alice, runs the declarative fuse_*

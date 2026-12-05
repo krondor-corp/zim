@@ -87,11 +87,13 @@ cmd_seed() {
         seed_cli "$n" init >/dev/null 2>&1 || true
     done
 
-    # Cross-add address books so shares are accepted + peers dialable.
+    # Pair every node with every other: the contact carries the peer's
+    # signed KEM key, which is what a share to that contact is sealed to.
     for a in "${nodes[@]}"; do
         for b in "${nodes[@]}"; do
             [[ "$a" == "$b" ]] && continue
-            seed_cli "$a" peers add "$b" "$(node_id "$b")" >/dev/null 2>&1 || true
+            seed_cli "$a" peers add "$b" "$(node_id "$b")" \
+                --kem-key "$(node_kem_key "$b")" >/dev/null 2>&1 || true
         done
     done
 

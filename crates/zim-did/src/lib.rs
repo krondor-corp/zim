@@ -35,8 +35,8 @@ mod resolver;
 
 pub use did::{Did, DidError, DidMethod};
 pub use did_key::{did_key_decode, did_key_encode};
-pub use document::{DidDocument, VerificationMethod};
+pub use document::{DidDocument, KeyAgreement, VerificationMethod};
 pub use resolver::{
-    did_web_url, pick_pubkey, resolve_pubkey, resolve_reaches, DidResolver, Reach, ResolveError,
-    StaticResolver,
+    did_web_url, pick_pubkey, resolve_members, resolve_pubkey, resolve_reaches, DidResolver, Reach,
+    ResolveError, ResolvedMember, ResolvedMembers, StaticResolver,
 };

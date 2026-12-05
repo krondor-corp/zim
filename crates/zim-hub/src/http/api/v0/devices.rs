@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use zim_crypto::PublicKey;
+use zim_crypto::{PublicKey, SignedKemKey};
 
 use crate::database::models::{EnrollChallenge, PeerKind, UserPeer, UserPeerListItem};
 use crate::http::auth::RequireUser;
@@ -47,6 +47,7 @@ fn device_of(r: &UserPeerListItem) -> Option<Device> {
     Some(Device {
         did: Some(zim_did::Did::from_key(&pubkey)),
         pubkey,
+        kem_key: r.kem_key().clone(),
         label: r.label().map(str::to_string),
         kind: r.peer_kind()?.into(),
         created_at: chrono::NaiveDateTime::parse_from_str(r.created_at(), "%Y-%m-%dT%H:%M:%SZ")
@@ -128,6 +129,9 @@ pub struct SelfEnrollBody {
     /// 128-char lowercase hex of the ed25519 signature over
     /// `challenge_bytes || pubkey_bytes`.
     pub signature: String,
+    /// The device's X-Wing public key signed by `pubkey` — text form of
+    /// [`SignedKemKey`]. Vault shares for this device are sealed to it.
+    pub kem_key: String,
 }
 
 async fn self_enroll(
@@ -185,6 +189,17 @@ async fn self_enroll(
         return (StatusCode::UNAUTHORIZED, "signature does not verify").into_response();
     }
 
+    // 4b. The KEM key must be signed by the same device key — the hub
+    //     stores and republishes it, and never vouches for one it has
+    //     not checked.
+    let kem_key = match body.kem_key.parse::<SignedKemKey>() {
+        Ok(k) if k.verify(&pubkey).is_ok() => k,
+        Ok(_) => {
+            return (StatusCode::UNAUTHORIZED, "kem_key is not signed by pubkey").into_response()
+        }
+        Err(_) => return (StatusCode::BAD_REQUEST, "invalid kem_key").into_response(),
+    };
+
     // 5. Idempotent path: if THIS user already has THIS pubkey
     //    enrolled, treat the call as a successful no-op. Lets
     //    `zim hub login` re-run without manual cleanup — the daemon
@@ -219,7 +234,7 @@ async fn self_enroll(
     // and needs none; daemons may set one to tell devices apart. Empty → NULL.
     let label = body.label.trim();
     let label = (!label.is_empty()).then_some(label);
-    match UserPeer::create(user.id(), &pubkey, label, kind, &state.db).await {
+    match UserPeer::create(user.id(), &pubkey, &kem_key, label, kind, &state.db).await {
         Ok(_) => {}
         Err(sqlx::Error::Database(e)) if e.message().contains("UNIQUE constraint failed") => {
             return (StatusCode::CONFLICT, "already enrolled").into_response();

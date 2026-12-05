@@ -57,6 +57,35 @@ identity can expand to several verification methods, producing one concrete
 share per recipient key. The peer layer handles only concrete keys, sealed
 shares, and reach targets.
 
+## Key Agreement Keys
+
+Each key holder derives an X-Wing (X25519 + ML-KEM-768) keypair from its seed:
+`PrivateKey::kem()` in `zim-crypto` runs HKDF-SHA256 over the seed with the
+label `zim/kem/xwing/v1`. The public half travels as a `SignedKemKey`: the
+1216-byte key plus an Ed25519 signature by the same holder over
+`"zim/kem-binding/v1" || kem_pk`. Its text form is unpadded base64url. Every
+consumer calls `SignedKemKey::verify(owner)` before using the key.
+
+Where a sharer finds a recipient's key:
+
+| Recipient | Source |
+| --- | --- |
+| Account (`did:web`) | `keyAgreement` in the DID document. `zim_did::resolve_reaches` returns each device as `Reach { client, kem, .. }`; `kem` is `None` when the device has no entry it signed. |
+| Daemon (`did:key`) | The contacts `kem_pk` column. It is filled by `zim peers add` (from `--kem-key`, else by asking the peer with the `KemKey` wire request) and by `zim hub peers sync` (from the device roster). `SyncCoordinator::fetch_kem_key` does the ask-and-verify. |
+| The hub itself (publishing only; the hub is never a vault member) | `keyAgreement` in `/.well-known/did.json`. |
+
+The hub stores the signed key in `user_peers.kem_key` as a BLOB of its raw
+bytes, read through `DbSignedKemKey`; a daemon stores a contact's key in
+`contacts.kem_pk` the same way, through `DbKemPublicKey`. A stored value that
+does not decode fails the read of that row. It is never treated as a missing
+key. Both enrollment paths
+(`POST /api/v0/devices/self` and the signed `device-code/poll`) reject a key
+not signed by the enrolling device. A daemon reports its own signed key at
+`GET /_status/identity`.
+
+The manifest does not use these keys yet: shares are still sealed with the
+classical construction until the manifest format changes.
+
 ## Acceptance Policies
 
 Inbound announcements pass through `AcceptPolicy` before a pull begins:

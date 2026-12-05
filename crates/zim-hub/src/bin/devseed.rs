@@ -21,11 +21,12 @@
 //! ```text
 //! ZIM_HUB_HOME=data/zim-hub \
 //! ZIM_DEV_SEED_EMAIL=dev@example.com \
-//!   zim-hub-devseed alice=<pubkey-hex> bob=<pubkey-hex>
+//!   zim-hub-devseed alice=<pubkey-hex>,<kem-key> bob=<pubkey-hex>,<kem-key>
 //! ```
 //!
-//! Each positional arg is `LABEL=PUBKEYHEX` (label optional — a bare
-//! `PUBKEYHEX` enrolls with no label). Re-running is idempotent: an
+//! Each positional arg is `LABEL=PUBKEYHEX,KEMKEY` (label optional — a
+//! bare `PUBKEYHEX,KEMKEY` enrolls with no label). `KEMKEY` is the
+//! daemon's signed X-Wing key from its `/_status/identity`. Re-running is idempotent: an
 //! already-enrolled pubkey is left alone, and the user is upgraded to
 //! admin+authorized if it wasn't already.
 //!
@@ -35,7 +36,7 @@
 use std::path::PathBuf;
 
 use anyhow::{anyhow, Context};
-use zim_crypto::PublicKey;
+use zim_crypto::{PublicKey, SignedKemKey};
 use zim_hub::database::models::{PeerKind, User, UserPeer};
 use zim_hub::database::types::DbAuthProvider;
 use zim_hub::Database;
@@ -47,6 +48,8 @@ const DEFAULT_EMAIL: &str = "dev@example.com";
 struct Peer {
     label: Option<String>,
     pubkey: PublicKey,
+    /// The daemon's signed X-Wing key, verified against `pubkey`.
+    kem_key: SignedKemKey,
 }
 
 #[tokio::main]
@@ -67,7 +70,7 @@ async fn run() -> anyhow::Result<()> {
     if peers.is_empty() {
         return Err(anyhow!(
             "no peers given\n\
-             usage: zim-hub-devseed LABEL=PUBKEYHEX [LABEL=PUBKEYHEX ...]"
+             usage: zim-hub-devseed LABEL=PUBKEYHEX,KEMKEY [LABEL=PUBKEYHEX,KEMKEY ...]"
         ));
     }
 
@@ -140,9 +143,16 @@ async fn run() -> anyhow::Result<()> {
                 );
             }
             None => {
-                UserPeer::create(user.id(), &peer.pubkey, label, PeerKind::Daemon, &db)
-                    .await
-                    .context("create user_peer row")?;
+                UserPeer::create(
+                    user.id(),
+                    &peer.pubkey,
+                    &peer.kem_key,
+                    label,
+                    PeerKind::Daemon,
+                    &db,
+                )
+                .await
+                .context("create user_peer row")?;
                 println!(
                     "peer  {}{}  (enrolled)",
                     peer.pubkey.to_hex(),
@@ -156,17 +166,32 @@ async fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Parse `LABEL=PUBKEYHEX` (or bare `PUBKEYHEX`) positional args.
+/// Parse `LABEL=PUBKEYHEX,KEMKEY` (or bare `PUBKEYHEX,KEMKEY`)
+/// positional args. `KEMKEY` is the daemon's signed X-Wing key as
+/// `/_status/identity` reports it; it must be signed by `PUBKEYHEX`.
 fn parse_peers(args: impl Iterator<Item = String>) -> anyhow::Result<Vec<Peer>> {
     let mut out = Vec::new();
     for arg in args {
-        let (label, hex) = match arg.split_once('=') {
-            Some((l, h)) => (Some(l.to_string()), h.to_string()),
+        let (label, keys) = match arg.split_once('=') {
+            Some((l, k)) => (Some(l.to_string()), k.to_string()),
             None => (None, arg),
         };
+        let (hex, kem) = keys
+            .split_once(',')
+            .ok_or_else(|| anyhow!("`{keys}`: expected PUBKEYHEX,KEMKEY"))?;
         let pubkey =
             PublicKey::from_hex(hex.trim()).map_err(|e| anyhow!("bad pubkey hex `{hex}`: {e}"))?;
-        out.push(Peer { label, pubkey });
+        let kem_key: SignedKemKey = kem
+            .parse()
+            .map_err(|e| anyhow!("bad kem key for `{hex}`: {e}"))?;
+        kem_key
+            .verify(&pubkey)
+            .map_err(|e| anyhow!("kem key for `{hex}`: {e}"))?;
+        out.push(Peer {
+            label,
+            pubkey,
+            kem_key,
+        });
     }
     Ok(out)
 }

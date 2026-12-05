@@ -15,8 +15,10 @@
 //! (zero-network, [`Did::pubkey`]) and hits the resolver only for
 //! `did:web`.
 
+mod members;
 pub mod memory;
 
+pub use members::{resolve_members, ResolvedMember, ResolvedMembers};
 pub use memory::StaticResolver;
 
 use async_trait::async_trait;
@@ -35,6 +37,10 @@ pub enum ResolveError {
     InvalidDocument(String),
     #[error("unsupported method `{0}` for resolution")]
     UnsupportedMethod(String),
+    /// A `did:key` names an identity key and nothing else, so there is
+    /// no key agreement key to seal a share to.
+    #[error("{0} carries no key agreement key")]
+    NoKeyAgreement(String),
 }
 
 // Two spellings of one trait: native futures are `Send` (the daemon
@@ -90,6 +96,9 @@ pub async fn resolve_pubkey<R: DidResolver + ?Sized>(
 /// The reachability of one client behind a [`Did`]: who to seal a
 /// secret **to** (`client`), and how to **reach/dial** them (`via`).
 ///
+/// This is identity expansion only. It carries no key agreement key:
+/// sharing resolves roster members with [`resolve_members`] instead.
+///
 /// This is the unit the hosted-DID protocol shares against — one `Reach`
 /// becomes one manifest share. `via` is what folds the old separate
 /// `Relay` type away:
@@ -101,7 +110,7 @@ pub async fn resolve_pubkey<R: DidResolver + ?Sized>(
 ///   gets it), but sync dials the **host**, never the client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reach {
-    /// Seal target — the verification-method key the secret is sealed to.
+    /// The client's Ed25519 identity — who the share is *for*.
     pub client: PublicKey,
     /// Dial/ping target. `None` for a directly-dialable `did:key`;
     /// `Some((host_did, host_key))` for a hosted `did:web`.
@@ -302,6 +311,7 @@ mod tests {
             DidDocument {
                 id: "did:web:hub.example.com".into(),
                 verification_method: vec![vm(&host_key, "did:web:hub.example.com")],
+                key_agreement: vec![],
             },
         );
         docs.insert(
@@ -312,6 +322,7 @@ mod tests {
                     vm(&dev1, "did:web:hub.example.com:u:alice"),
                     vm(&dev2, "did:web:hub.example.com:u:alice"),
                 ],
+                key_agreement: vec![],
             },
         );
         let r = StaticResolver::new(docs);

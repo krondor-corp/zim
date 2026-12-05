@@ -18,6 +18,15 @@ node_id() {
     seed_cli "$1" id 2>/dev/null | tail -1
 }
 
+# A node's signed X-Wing KEM key (text form), as its identity endpoint
+# reports it — what the hub registers alongside the pubkey.
+node_kem_key() {
+    local port
+    port="$(get_api_port "$1")" || return 1
+    curl -sf "http://127.0.0.1:$port/_status/identity" \
+        | sed -n 's/.*"kem_key":"\([^"]*\)".*/\1/p'
+}
+
 # Cross-introduce every daemon's iroh NodeAddr to every other, so
 # local dials go direct over loopback instead of waiting on pkarr/DHT
 # discovery. This is what makes seeded e2e runs deterministic and

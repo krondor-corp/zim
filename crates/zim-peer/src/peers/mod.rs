@@ -15,7 +15,7 @@ pub use sqlite::SqlitePeerStore;
 use std::fmt::{Debug, Display};
 
 use async_trait::async_trait;
-use zim_crypto::PublicKey;
+use zim_crypto::{KemPublicKey, PublicKey};
 use zim_did::Did;
 
 /// One address-book row. `nick` is the user-chosen handle; `identity`
@@ -36,6 +36,10 @@ pub struct PeerEntry {
     /// into the vaults you own; untrusted ones are shareable but opt-in
     /// per vault. See [`PeerStore::list_trusted`].
     pub trusted: bool,
+    /// The contact's X-Wing public key, cached once verified against
+    /// `identity` — what a vault share for this contact is sealed to.
+    /// `None` until learned (see [`PeerStore::set_kem_pk`]).
+    pub kem_pk: Option<KemPublicKey>,
     /// Unix epoch seconds. Set once on first insert; preserved across
     /// `upsert` re-adds so the user's original "added on" date sticks.
     pub added_at: i64,
@@ -90,6 +94,18 @@ pub trait PeerStore: Send + Sync + Debug + Clone + 'static {
         identity: Did,
         trusted: bool,
         notes: Option<String>,
+    ) -> Result<(), PeerStoreError<Self::Error>>;
+
+    /// Cache `kem_pk` on the contact whose identity is `identity`. The
+    /// caller has **already verified** the key against that identity
+    /// (a [`SignedKemKey`](zim_crypto::SignedKemKey) check) — the store
+    /// records, it does not judge. `NotFound` if no contact has that
+    /// identity. Survives re-adds of the same DID; replacing a nick's
+    /// DID drops it.
+    async fn set_kem_pk(
+        &self,
+        identity: &Did,
+        kem_pk: &KemPublicKey,
     ) -> Result<(), PeerStoreError<Self::Error>>;
 
     /// Remove by nick. Returns the removed entry, or

@@ -80,7 +80,7 @@ pub async fn start(
 
     let grant = client
         .call(DeviceCodeStartRequest {
-            pubkey: pubkey_hex.clone(),
+            pubkey: secret.public(),
             label,
         })
         .await?;

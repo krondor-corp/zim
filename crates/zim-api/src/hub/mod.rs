@@ -25,12 +25,13 @@ pub mod resolver;
 #[cfg(feature = "vault")]
 pub mod vault;
 pub mod vaults;
+mod wire;
 
 #[cfg(feature = "admin")]
 pub use admin::{AdminActionRequest, AdminUser, AdminUsers, AdminUsersRequest};
 pub use auth::{
     DeviceCodePollBody, DeviceCodePollOk, DeviceCodePollRequest, DeviceCodeStart,
-    DeviceCodeStartBody, DeviceCodeStartRequest, Me, MeRequest,
+    DeviceCodeStartBody, DeviceCodeStartRequest, Enrollment, Me, MeRequest,
 };
 pub use client::HubClient;
 pub use devices::{Device, DeviceKind, DevicesRequest, DevicesResponse, RemoveDeviceRequest};

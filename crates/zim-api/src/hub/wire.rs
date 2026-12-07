@@ -1,6 +1,6 @@
-//! Explicit serde for [`super::Device`] fields whose domain type has no
-//! (or a different) default string form. Each module keeps the JSON the
-//! all-`String` wire always had.
+//! Explicit serde for wire fields whose domain type has no (or a
+//! different) default string form. Each module keeps the JSON readable:
+//! keys and signatures are lowercase hex, never byte arrays.
 
 /// `PublicKey` as lowercase hex. The key's derived serde is a byte
 /// structure, not the hex the hub has always sent.
@@ -15,6 +15,24 @@ pub mod pubkey_hex {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PublicKey, D::Error> {
         let hex = String::deserialize(d)?;
         PublicKey::from_hex(&hex).map_err(serde::de::Error::custom)
+    }
+}
+
+/// An Ed25519 `Signature` as 128 chars of lowercase hex.
+pub mod signature_hex {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use zim_crypto::Signature;
+
+    pub fn serialize<S: Serializer>(sig: &Signature, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&hex::encode(sig.to_bytes()))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Signature, D::Error> {
+        let raw = String::deserialize(d)?;
+        let mut bytes = [0u8; Signature::BYTE_SIZE];
+        hex::decode_to_slice(raw.trim(), &mut bytes)
+            .map_err(|_| serde::de::Error::custom("signature is not 128 hex chars"))?;
+        Ok(Signature::from_bytes(&bytes))
     }
 }
 

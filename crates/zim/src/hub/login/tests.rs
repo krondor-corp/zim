@@ -36,7 +36,7 @@ struct MockHub {
     addr: SocketAddr,
     approval: Approval,
     /// The pubkey the daemon committed to at `start`.
-    committed: Arc<Mutex<Option<String>>>,
+    committed: Arc<Mutex<Option<zim_crypto::PublicKey>>>,
     polls: Arc<Mutex<u32>>,
 }
 
@@ -82,21 +82,12 @@ async fn start_code(
 
 async fn poll_code(State(hub): State<MockHub>, Json(body): Json<DeviceCodePollBody>) -> Response {
     assert_eq!(body.code, CODE);
-    assert!(
-        body.signature.is_some(),
-        "daemon polls with its possession proof"
-    );
-    // …and registers its X-Wing key in the same poll, signed by the
-    // identity it committed to at start.
-    let committed = hub.committed.lock().unwrap().clone().unwrap();
-    let committed = zim_crypto::PublicKey::from_hex(&committed).unwrap();
-    let kem_key: zim_crypto::SignedKemKey = body
-        .kem_key
-        .as_deref()
-        .expect("daemon polls with its KEM key")
-        .parse()
-        .unwrap();
-    assert!(kem_key.verify(&committed).is_ok());
+    // The daemon polls with its possession proof, and registers its
+    // X-Wing key in the same poll, signed by the identity it committed
+    // to at start.
+    let enroll = body.enroll.expect("daemon polls to enroll");
+    let committed = hub.committed.lock().unwrap().unwrap();
+    assert!(enroll.kem_key.verify(&committed).is_ok());
     let polls = {
         let mut polls = hub.polls.lock().unwrap();
         *polls += 1;
@@ -105,7 +96,7 @@ async fn poll_code(State(hub): State<MockHub>, Json(body): Json<DeviceCodePollBo
     match hub.approval {
         Approval::AfterFirstPoll if polls > 1 => Json(DeviceCodePollOk {
             ok: true,
-            pubkey: hub.committed.lock().unwrap().clone().unwrap(),
+            pubkey: hub.committed.lock().unwrap().unwrap(),
         })
         .into_response(),
         Approval::AfterFirstPoll => StatusCode::ACCEPTED.into_response(),

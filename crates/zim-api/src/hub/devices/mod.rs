@@ -7,12 +7,12 @@ pub use list::DevicesRequest;
 pub use list::DevicesResponse;
 pub use remove::RemoveDeviceRequest;
 
-mod wire;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use zim_crypto::{PublicKey, SignedKemKey};
 use zim_did::Did;
+
+use super::wire;
 
 /// Device class. Same lowercase tags the hub stores (`web` | `daemon`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

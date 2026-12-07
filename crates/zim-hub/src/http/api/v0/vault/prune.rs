@@ -16,11 +16,11 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use zim_api::hub::vault::{PruneBody, MAX_PRUNE_LINKS};
 use zim_core::vault::VaultId;
 use zim_peer::VaultLog;
 
+use crate::http::api::body::ApiJson;
 use crate::http::auth::RequireUser;
 use crate::state::AppState;
 
@@ -28,7 +28,7 @@ pub async fn handler(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
     Path(vault_id): Path<VaultId>,
-    Json(body): Json<PruneBody>,
+    ApiJson(body): ApiJson<PruneBody>,
 ) -> Response {
     if body.links.len() > MAX_PRUNE_LINKS {
         return (StatusCode::BAD_REQUEST, "too many links in one prune").into_response();

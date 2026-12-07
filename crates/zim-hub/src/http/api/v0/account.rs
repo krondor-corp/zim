@@ -19,9 +19,9 @@ use zim_api::hub::account::{
     decode_blob, encode_blob, InboxItem, InboxResponse, IndexResponse, InviteBody, StoreIndexBody,
     MAX_INDEX_BYTES, MAX_INVITE_BYTES,
 };
-use zim_crypto::PublicKey;
 
 use crate::database::models::{AccountIndex, Invite, PeerKind, UserPeer};
+use crate::http::api::body::{ApiJson, KeyPath};
 use crate::http::auth::RequireUser;
 use crate::state::AppState;
 
@@ -55,7 +55,7 @@ async fn index(State(state): State<AppState>, RequireUser(user): RequireUser) ->
 async fn store_index(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
-    Json(body): Json<StoreIndexBody>,
+    ApiJson(body): ApiJson<StoreIndexBody>,
 ) -> Response {
     let Some(blob) = decode_blob(&body.blob) else {
         return (StatusCode::BAD_REQUEST, "blob is not base64url").into_response();
@@ -89,12 +89,9 @@ async fn inbox(State(state): State<AppState>, RequireUser(user): RequireUser) ->
 async fn invite(
     State(state): State<AppState>,
     RequireUser(_sender): RequireUser,
-    Path(recipient): Path<String>,
-    Json(body): Json<InviteBody>,
+    KeyPath(recipient): KeyPath,
+    ApiJson(body): ApiJson<InviteBody>,
 ) -> Response {
-    let Ok(recipient) = PublicKey::from_hex(&recipient) else {
-        return (StatusCode::BAD_REQUEST, "recipient is not a public key").into_response();
-    };
     let Some(blob) = decode_blob(&body.blob) else {
         return (StatusCode::BAD_REQUEST, "blob is not base64url").into_response();
     };

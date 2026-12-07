@@ -111,8 +111,7 @@ impl HubClient {
     }
 
     async fn hub_did(&self) -> Result<Did, ApiError> {
-        let doc = self.did_doc("/.well-known/did.json").await?;
-        Did::parse(&doc.id).map_err(|e| ApiError::Other(e.to_string()))
+        Ok(self.did_doc("/.well-known/did.json").await?.id)
     }
 
     /// Fetch a DID document by absolute path (public, no auth).

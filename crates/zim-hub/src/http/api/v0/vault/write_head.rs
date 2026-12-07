@@ -17,21 +17,20 @@
 //! 4. Tags the manifest blob persistent (it would otherwise be GC'd).
 //! 5. Pushes the head to the writer's own daemons.
 
-use std::str::FromStr;
-
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use zim_core::blobs::BlobStore;
 use zim_core::fs::Manifest;
-use zim_core::linked_data::{Hash, Link, LD_CBOR_CODEC};
+use zim_core::linked_data::{Link, LD_CBOR_CODEC};
 use zim_core::vault::{default_label, Head, VaultId};
 use zim_peer::{Effect, VaultLog};
 // Shared wire types — mirrored by `zim_api::hub::vault::WriteHeadRequest`.
 use zim_api::hub::vault::{WriteHeadBody, WriteHeadResponse};
 
 use crate::database::models::{PeerKind, UserPeer};
+use crate::http::api::body::ApiJson;
 use crate::http::auth::RequireUser;
 use crate::state::AppState;
 
@@ -39,12 +38,9 @@ pub async fn handler(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
     Path(vault_id): Path<VaultId>,
-    Json(req): Json<WriteHeadBody>,
+    ApiJson(req): ApiJson<WriteHeadBody>,
 ) -> Response {
-    let hash = match Hash::from_str(&req.manifest_hash) {
-        Ok(h) => h,
-        Err(_) => return (StatusCode::BAD_REQUEST, "invalid manifest hash").into_response(),
-    };
+    let hash = req.manifest_hash;
     let manifest_link = Link::new(LD_CBOR_CODEC, hash);
 
     let coord = state.peer.coord();
@@ -137,7 +133,7 @@ pub async fn handler(
     (
         StatusCode::OK,
         Json(WriteHeadResponse {
-            hash: req.manifest_hash,
+            hash,
             height: manifest.height(),
         }),
     )

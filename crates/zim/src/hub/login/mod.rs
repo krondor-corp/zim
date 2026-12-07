@@ -184,7 +184,8 @@ impl PendingLogin {
 
         let hub_did = match &opts.peer_nick {
             Some(nick) => {
-                Some(persist::add_hub_to_peer_book(&self.client, &self.home, nick).await?)
+                let did = persist::add_hub_to_peer_book(&self.client, &self.home, nick).await?;
+                Some(did.to_string())
             }
             None => None,
         };

@@ -28,6 +28,15 @@ impl From<PeerKind> for zim_api::hub::DeviceKind {
     }
 }
 
+impl From<zim_api::hub::DeviceKind> for PeerKind {
+    fn from(k: zim_api::hub::DeviceKind) -> Self {
+        match k {
+            zim_api::hub::DeviceKind::Web => Self::Web,
+            zim_api::hub::DeviceKind::Daemon => Self::Daemon,
+        }
+    }
+}
+
 impl PeerKind {
     pub fn as_str(&self) -> &'static str {
         match self {

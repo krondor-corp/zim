@@ -53,7 +53,7 @@ impl WebKeyActor {
     /// The account's `did:web`: what a member shares a vault to.
     pub fn did(&self) -> Result<String> {
         let me = self.runtime.block_on(call(&self.transport, MeRequest))?;
-        Ok(me.did)
+        Ok(me.did.to_string())
     }
 
     /// The account's vaults: its index, after taking in the inbox.
@@ -104,7 +104,7 @@ impl WebKeyActor {
             let link = blobs.put_cbor(&manifest).await?;
             let req = WriteHeadRequest {
                 vault_id: id,
-                manifest_hash: link.hash().to_hex(),
+                manifest_hash: link.hash(),
             };
             call(&self.transport, req).await?;
             Ok(link)

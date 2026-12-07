@@ -7,6 +7,7 @@
 
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
+use zim_crypto::PublicKey;
 
 use crate::api::{delete_device, fetch_devices, fetch_me, Device, DeviceKind};
 use zim_web::components::copy_button;
@@ -43,7 +44,7 @@ pub fn devices() -> Html {
             // The account DID lives on `/me`, not the device roster.
             spawn_local(async move {
                 if let Ok(Some(me)) = fetch_me().await {
-                    web_did.set(me.did);
+                    web_did.set(me.did.to_string());
                 }
             });
             || ()
@@ -51,24 +52,24 @@ pub fn devices() -> Html {
     }
 
     // Which device the user is confirming removal of.
-    let pending = use_state(|| None::<String>);
+    let pending = use_state(|| None::<PublicKey>);
     let on_delete = {
         let pending = pending.clone();
-        Callback::from(move |pubkey: String| pending.set(Some(pubkey)))
+        Callback::from(move |pubkey: PublicKey| pending.set(Some(pubkey)))
     };
     let confirm_delete = {
         let reload = reload.clone();
         let error = error.clone();
         let pending = pending.clone();
         Callback::from(move |_: ()| {
-            let Some(pubkey) = (*pending).clone() else {
+            let Some(pubkey) = *pending else {
                 return;
             };
             pending.set(None);
             let reload = reload.clone();
             let error = error.clone();
             spawn_local(async move {
-                match delete_device(&pubkey).await {
+                match delete_device(pubkey).await {
                     Ok(()) => reload.emit(()),
                     Err(e) => error.set(e),
                 }
@@ -134,7 +135,7 @@ pub fn devices() -> Html {
     }
 }
 
-fn device_row(d: &Device, web_did: &str, on_delete: &Callback<String>) -> Html {
+fn device_row(d: &Device, web_did: &str, on_delete: &Callback<PublicKey>) -> Html {
     let is_web = d.kind == DeviceKind::Web;
     let label = d.label.clone().unwrap_or_else(|| {
         if is_web {
@@ -147,7 +148,7 @@ fn device_row(d: &Device, web_did: &str, on_delete: &Callback<String>) -> Html {
         .created_at
         .map(|t| t.format("%Y-%m-%d").to_string())
         .unwrap_or_default();
-    let pubkey = d.pubkey.to_hex();
+    let pubkey = d.pubkey;
     // The web key's proper identity is the account `did:web` (reached via the
     // hub) — that's what you share with, not its raw `did:key`. Daemons are
     // dialed directly, so they show their `did:key` (or hex on an older hub).
@@ -157,9 +158,8 @@ fn device_row(d: &Device, web_did: &str, on_delete: &Callback<String>) -> Html {
         d.did().to_string()
     };
     let on_del = {
-        let pubkey = pubkey.clone();
         let on_delete = on_delete.clone();
-        Callback::from(move |_: MouseEvent| on_delete.emit(pubkey.clone()))
+        Callback::from(move |_: MouseEvent| on_delete.emit(pubkey))
     };
 
     html! {

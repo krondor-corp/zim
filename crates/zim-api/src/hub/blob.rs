@@ -7,13 +7,14 @@
 
 use reqwest::{Client as HttpClient, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
+use zim_core::linked_data::Hash;
 
 use crate::ApiRequest;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WriteBlobResponse {
-    /// blake3 hex of the stored blob.
-    pub hash: String,
+    /// blake3 of the stored blob; hex on the wire.
+    pub hash: Hash,
 }
 
 /// `PUT /api/v0/blob` — store ciphertext, returns its hash.

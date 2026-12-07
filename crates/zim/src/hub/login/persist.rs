@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use zim_api::hub::{DidDocRequest, HttpDidResolver};
 use zim_api::Client;
+use zim_did::{Did, DidMethod};
 
 use super::LoginError;
 use crate::context::{paths, HubSession};
@@ -52,9 +53,10 @@ pub(super) async fn add_hub_to_peer_book(
     client: &Client,
     home: &Path,
     nick: &str,
-) -> Result<String, LoginError> {
+) -> Result<Did, LoginError> {
     let did = fetch_hub_did(client).await?;
-    let hub = zim_did::WebDid::parse(&did).map_err(|e| LoginError::PeerBook(e.to_string()))?;
+    let hub =
+        zim_did::WebDid::try_from(did.clone()).map_err(|e| LoginError::PeerBook(e.to_string()))?;
     let store = zim_peer::SqlitePeerStore::open(&paths::log_file(home))
         .map_err(|e| LoginError::PeerBook(e.to_string()))?;
     let resolver = HttpDidResolver::new().with_allow_http(true);
@@ -64,7 +66,7 @@ pub(super) async fn add_hub_to_peer_book(
     Ok(did)
 }
 
-async fn fetch_hub_did(client: &Client) -> Result<String, LoginError> {
+async fn fetch_hub_did(client: &Client) -> Result<Did, LoginError> {
     let path = "/.well-known/did.json";
     let url = client.base().join(path).expect("static path");
     let doc = client
@@ -73,7 +75,7 @@ async fn fetch_hub_did(client: &Client) -> Result<String, LoginError> {
         })
         .await
         .map_err(|e| LoginError::Hub(format!("fetch {url}: {e}")))?;
-    if !doc.id.starts_with("did:web:") {
+    if doc.id.method() != DidMethod::Web {
         return Err(LoginError::BadHubUrl(format!(
             "hub DID document `id` is not did:web: {}",
             doc.id

@@ -39,7 +39,9 @@ pub use auth::{
     DeviceCodeStartBody, DeviceCodeStartRequest, Enrollment, Me, MeRequest,
 };
 pub use client::HubClient;
-pub use devices::{Device, DeviceKind, DevicesRequest, DevicesResponse, RemoveDeviceRequest};
+pub use devices::{
+    Device, DeviceKind, DevicesRequest, DevicesResponse, RemoveDeviceRequest, SelfEnrollBody,
+};
 pub use did_doc::{DidDoc, DidDocRequest};
 pub use mirror::{
     PublicationRequest, PublicationResponse, PublishBody, PublishRequest, UnpublishRequest,

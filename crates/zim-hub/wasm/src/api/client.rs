@@ -40,7 +40,7 @@ impl HubClient {
         passphrase: String,
     ) -> Result<LocalKey, JsError> {
         // 1. Fresh key into the session.
-        let pubkey_hex = hex::encode(crate::generate_key());
+        crate::generate_key();
 
         // 2. Wrap it under the passphrase.
         let blob = crate::encrypt_key_blob(&passphrase)?;
@@ -67,20 +67,12 @@ impl HubClient {
             .await
             .map_err(|e| JsError::new(&e))?
             .challenge;
-        let signature = crate::sign_enroll_challenge(&challenge)?;
 
         // 5. Enroll.
         call(
             &self.base,
             &self.client,
-            SelfEnroll {
-                pubkey: pubkey_hex,
-                label: String::new(), // web key = account master identity, no label
-                kind: "web".to_string(),
-                challenge,
-                signature,
-                kem_key: crate::session_signed_kem_key()?,
-            },
+            SelfEnroll(crate::session_web_enrollment(challenge)?),
         )
         .await
         .map_err(|e| JsError::new(&e))?;

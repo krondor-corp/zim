@@ -5,6 +5,7 @@ use bytes::Bytes;
 use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use url::Url;
+use zim_api::hub::SelfEnrollBody;
 
 use super::{from_json, no_body, route, HubRequest};
 
@@ -40,20 +41,13 @@ impl HubRequest for GetEnrollChallenge {
 }
 
 /// `POST /api/v0/devices/self` — enroll this key with a signed challenge.
-#[derive(Serialize)]
-pub(super) struct SelfEnroll {
-    pub(super) pubkey: String,
-    pub(super) label: String,
-    pub(super) kind: String,
-    pub(super) challenge: String,
-    pub(super) signature: String,
-    /// The key's signed X-Wing public key (`Signed<KemPublicKey>` text form).
-    pub(super) kem_key: String,
-}
+pub(super) struct SelfEnroll(pub(super) SelfEnrollBody);
 impl HubRequest for SelfEnroll {
     type Response = ();
     fn build_request(self, base: &Url, client: &Client) -> RequestBuilder {
-        client.post(route(base, "/api/v0/devices/self")).json(&self)
+        client
+            .post(route(base, "/api/v0/devices/self"))
+            .json(&self.0)
     }
     fn decode(bytes: Bytes) -> Result<(), String> {
         no_body(bytes)

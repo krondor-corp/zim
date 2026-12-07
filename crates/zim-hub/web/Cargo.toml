@@ -28,6 +28,8 @@ zim-web = { path = "../../zim-web" }
 # The SDK: HubClient / WasmFs / WasmVersion, called directly as Rust.
 zim-hub-wasm = { path = "../wasm" }
 zim-core = { path = "../../zim-core" }
+# `PublicKey`: devices are named by key, not by a hex string.
+zim-crypto = { path = "../../zim-crypto" }
 # Shared hub wire types + the typed client (reqwest's wasm/fetch backend).
 # Same `ApiRequest` types the hub server compiles + the CLI calls; this app
 # additionally speaks the admin page + browser device-code approval.

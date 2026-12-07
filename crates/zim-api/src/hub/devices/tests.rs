@@ -99,3 +99,59 @@ fn a_device_without_a_reach_is_rejected() {
 
     assert!(serde_json::from_value::<Device>(unreachable).is_err());
 }
+
+#[test]
+fn alices_browser_enrolls_with_a_readable_typed_body() {
+    let alice = PrivateKey::generate();
+    let signature = alice.sign(b"challenge");
+
+    // Alice's browser enrolls its web key.
+    let body = SelfEnrollBody {
+        pubkey: alice.public(),
+        label: String::new(),
+        kind: DeviceKind::Web,
+        challenge: "c0ffee".into(),
+        signature,
+        kem_key: alice.signed_kem_key(),
+    };
+    let wire = serde_json::to_value(&body).unwrap();
+
+    // The JSON is what a person can read: hex keys, a lowercase kind.
+    assert_eq!(wire["pubkey"], json!(alice.public().to_hex()));
+    assert_eq!(wire["kind"], json!("web"));
+    assert_eq!(wire["signature"], json!(hex::encode(signature.to_bytes())));
+
+    // ...and the hub reads back what she signed.
+    let back: SelfEnrollBody = serde_json::from_value(wire).unwrap();
+    assert_eq!(back.pubkey, alice.public());
+    assert_eq!(back.signature, signature);
+    assert!(back.kem_key.verify(&alice.public()).is_ok());
+}
+
+#[test]
+fn mallorys_malformed_enrollment_never_decodes() {
+    let mallory = PrivateKey::generate();
+    let good = json!({
+        "pubkey": mallory.public().to_hex(),
+        "kind": "web",
+        "challenge": "c0ffee",
+        "signature": hex::encode(mallory.sign(b"x").to_bytes()),
+        "kem_key": mallory.signed_kem_key().to_string(),
+    });
+    assert!(serde_json::from_value::<SelfEnrollBody>(good.clone()).is_ok());
+
+    // Each identifier is checked as the body is read.
+    for (field, junk) in [
+        ("pubkey", "not-a-key"),
+        ("kind", "toaster"),
+        ("signature", "abcd"),
+        ("kem_key", "AAAA"),
+    ] {
+        let mut bad = good.clone();
+        bad[field] = json!(junk);
+        assert!(
+            serde_json::from_value::<SelfEnrollBody>(bad).is_err(),
+            "{field} should be rejected"
+        );
+    }
+}

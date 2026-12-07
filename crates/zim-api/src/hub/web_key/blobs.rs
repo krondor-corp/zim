@@ -1,7 +1,6 @@
 //! [`HubBlobStore`] — the hub's ciphertext store as a [`BlobStore`].
 
 use std::io::Read;
-use std::str::FromStr;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -54,7 +53,7 @@ impl<T: Transport> BlobStore for HubBlobStore<T> {
         let reply = call(&self.transport, PutBlobRequest { data })
             .await
             .map_err(store_err)?;
-        Hash::from_str(&reply.hash).map_err(|e| BlobError::Store(anyhow::anyhow!("{e}")))
+        Ok(reply.hash)
     }
 
     async fn put_reader(

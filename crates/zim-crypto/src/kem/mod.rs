@@ -24,6 +24,7 @@ use sha2::Sha256;
 use x_wing::{Decapsulate, Decapsulator, KeyExport};
 
 use crate::keys::PrivateKey;
+use crate::signed::Signable;
 
 /// HKDF `info` for deriving the X-Wing seed from a holder seed. Part of
 /// the key schedule: changing it changes every holder's KEM keypair.
@@ -119,6 +120,17 @@ impl KemPublicKey {
 
     pub fn to_bytes(&self) -> [u8; KEM_PUBLIC_KEY_SIZE] {
         self.0.to_bytes().into()
+    }
+}
+
+/// A KEM key is published signed by the identity it belongs to
+/// (`Signed<KemPublicKey>`): it cannot be derived from that identity,
+/// so the signature is what binds the two.
+impl Signable for KemPublicKey {
+    const LABEL: &'static [u8] = b"zim/kem-binding/v1";
+
+    fn signing_bytes(&self) -> Vec<u8> {
+        self.to_bytes().to_vec()
     }
 }
 

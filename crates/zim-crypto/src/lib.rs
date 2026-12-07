@@ -5,6 +5,8 @@
 //! - **Key sharing (post-quantum)**: X-Wing (X25519 + ML-KEM-768) keys derived
 //!   from the same seed as the identity ([`PrivateKey::kem`]); the vault root
 //!   ratchet is sealed to them as unaddressed [`SealedShare`]s.
+//! - **Vouched-for values**: [`Signed<T>`], a value plus its owner's Ed25519
+//!   signature under a per-type label — how a KEM public key travels.
 //! - **Roster encryption**: an AEAD key derived from the root ratchet
 //!   ([`EntryRatchet::roster_key`]).
 //!
@@ -18,6 +20,7 @@ mod ratchet;
 mod ratchet_share;
 mod sealed_share;
 mod secret;
+mod signed;
 
 pub use ed25519_dalek::Signature;
 pub use jwt::{JwtClaims, JwtError};
@@ -30,3 +33,4 @@ pub use ratchet::{EntryId, EntryRatchet};
 pub use ratchet_share::{RatchetShare, RatchetShareError};
 pub use sealed_share::{RootGrant, SealedShare, SealedShareError, VaultNonce};
 pub use secret::{Secret, SecretError, BLAKE3_HASH_SIZE};
+pub use signed::{Signable, Signed, SignedError};

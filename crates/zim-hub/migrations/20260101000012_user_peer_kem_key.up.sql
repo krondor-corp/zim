@@ -4,7 +4,7 @@
 -- (`keyAgreement`) and in the device roster.
 --
 -- `kem_key` is a BLOB of the raw bytes `kem_pk (1216) || signature
--- (64)` — a `zim_crypto::SignedKemKey`. The hub verifies the signature
+-- (64)` — a `zim_crypto::Signed<KemPublicKey>`. The hub verifies the signature
 -- at enrollment. A row whose value does not decode is an error on read.
 --
 -- Clean slate: a device enrolled before this migration has no KEM key

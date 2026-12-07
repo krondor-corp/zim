@@ -9,7 +9,7 @@ pub use remove::RemoveDeviceRequest;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use zim_crypto::{PublicKey, SignedKemKey};
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
 use zim_did::Did;
 
 use super::wire;
@@ -58,7 +58,7 @@ pub struct Device {
     /// checked the signature at enrollment; a consumer that seals to it
     /// verifies again (`kem_key.verify(&pubkey)`) rather than trust the
     /// hub's word.
-    pub kem_key: SignedKemKey,
+    pub kem_key: Signed<KemPublicKey>,
     pub label: Option<String>,
     pub kind: DeviceKind,
     #[serde(default, with = "wire::timestamp")]

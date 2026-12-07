@@ -3,44 +3,47 @@ use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::sqlite::{SqliteArgumentValue, SqliteTypeInfo, SqliteValueRef};
 use sqlx::{Decode, Encode, Sqlite, Type};
-use zim_crypto::SignedKemKey;
+use zim_crypto::{Signable, Signed};
 
-/// A device's signed X-Wing key as a database column: a BLOB of the
-/// raw bytes (`kem_pk || signature`). A value that is not one is a
-/// decode error for the row, not a missing key.
+/// A [`Signed`] value as a database column: a BLOB of the raw bytes
+/// (`value || signature`). A value that is not one is a decode error
+/// for the row, not a missing value.
 #[derive(Clone, Debug, Serialize, Eq, PartialEq)]
 #[serde(transparent)]
-pub struct DbSignedKemKey(SignedKemKey);
+pub struct DbSigned<T: Signable>(Signed<T>);
 
-impl From<DbSignedKemKey> for SignedKemKey {
-    fn from(val: DbSignedKemKey) -> Self {
+impl<T: Signable> From<DbSigned<T>> for Signed<T> {
+    fn from(val: DbSigned<T>) -> Self {
         val.0
     }
 }
 
-impl From<SignedKemKey> for DbSignedKemKey {
-    fn from(key: SignedKemKey) -> Self {
-        Self(key)
+impl<T: Signable> From<Signed<T>> for DbSigned<T> {
+    fn from(signed: Signed<T>) -> Self {
+        Self(signed)
     }
 }
 
-impl std::ops::Deref for DbSignedKemKey {
-    type Target = SignedKemKey;
+impl<T: Signable> std::ops::Deref for DbSigned<T> {
+    type Target = Signed<T>;
 
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl Decode<'_, Sqlite> for DbSignedKemKey {
+impl<T> Decode<'_, Sqlite> for DbSigned<T>
+where
+    T: Signable + for<'a> TryFrom<&'a [u8]>,
+{
     fn decode(value: SqliteValueRef<'_>) -> Result<Self, BoxDynError> {
         let bytes = <Vec<u8> as Decode<Sqlite>>::decode(value)?;
-        let key = SignedKemKey::try_from(bytes.as_slice())?;
-        Ok(Self(key))
+        let signed = Signed::try_from(bytes.as_slice())?;
+        Ok(Self(signed))
     }
 }
 
-impl Encode<'_, Sqlite> for DbSignedKemKey {
+impl<T: Signable> Encode<'_, Sqlite> for DbSigned<T> {
     fn encode_by_ref(
         &self,
         args: &mut Vec<SqliteArgumentValue<'_>>,
@@ -50,7 +53,7 @@ impl Encode<'_, Sqlite> for DbSignedKemKey {
     }
 }
 
-impl Type<Sqlite> for DbSignedKemKey {
+impl<T: Signable> Type<Sqlite> for DbSigned<T> {
     fn compatible(ty: &SqliteTypeInfo) -> bool {
         <Vec<u8> as Type<Sqlite>>::compatible(ty)
     }

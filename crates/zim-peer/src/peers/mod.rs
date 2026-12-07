@@ -98,7 +98,7 @@ pub trait PeerStore: Send + Sync + Debug + Clone + 'static {
 
     /// Cache `kem_pk` on the contact whose identity is `identity`. The
     /// caller has **already verified** the key against that identity
-    /// (a [`SignedKemKey`](zim_crypto::SignedKemKey) check) — the store
+    /// (a [`Signed`](zim_crypto::Signed) check) — the store
     /// records, it does not judge. `NotFound` if no contact has that
     /// identity. Survives re-adds of the same DID; replacing a nick's
     /// DID drops it.

@@ -17,7 +17,7 @@
 use reqwest::{Client as HttpClient, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
 
-use zim_crypto::{PublicKey, Signature, SignedKemKey};
+use zim_crypto::{KemPublicKey, PublicKey, Signature, Signed};
 
 use crate::hub::wire;
 use crate::ApiRequest;
@@ -94,7 +94,7 @@ pub struct Enrollment {
     pub signature: Signature,
     /// The daemon's X-Wing public key signed by its identity key, in
     /// its text form.
-    pub kem_key: SignedKemKey,
+    pub kem_key: Signed<KemPublicKey>,
 }
 
 /// `poll` `200` reply: the daemon is enrolled.

@@ -44,7 +44,7 @@ Response: `{"status": "ok"}` or `{"status": "error", "message": "..."}`
 
 ### GET /_status/identity
 Returns the node's public keys: its Ed25519 identity (hex) and its X-Wing key
-agreement key signed by that identity (`SignedKemKey` text form, unpadded
+agreement key signed by that identity (`Signed<KemPublicKey>` text form, unpadded
 base64url). The second is what `zim peers add --kem-key` and the hub's
 enrollment accept.
 

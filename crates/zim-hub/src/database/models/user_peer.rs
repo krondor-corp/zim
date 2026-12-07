@@ -1,8 +1,8 @@
 use serde::Serialize;
 use uuid::Uuid;
-use zim_crypto::{PublicKey, SignedKemKey};
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
 
-use crate::database::types::{DbSignedKemKey, DbUuid};
+use crate::database::types::{DbSigned, DbUuid};
 use crate::database::Database;
 
 /// Device-class tag. Stored as TEXT in the `user_peers.kind` column.
@@ -64,7 +64,7 @@ pub struct UserPeer {
     peer_thumbprint: Option<String>,
     /// The device's X-Wing public key, signed by `peer_pubkey`.
     /// Verified at enrollment.
-    kem_key: DbSignedKemKey,
+    kem_key: DbSigned<KemPublicKey>,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -74,7 +74,7 @@ pub struct UserPeerListItem {
     label: Option<String>,
     kind: String,
     created_at: String,
-    kem_key: DbSignedKemKey,
+    kem_key: DbSigned<KemPublicKey>,
 }
 
 impl UserPeerListItem {
@@ -101,7 +101,7 @@ impl UserPeerListItem {
     }
     /// The device's signed KEM key. A row whose key does not decode
     /// never gets this far: reading it is an error.
-    pub fn kem_key(&self) -> &SignedKemKey {
+    pub fn kem_key(&self) -> &Signed<KemPublicKey> {
         &self.kem_key
     }
 }
@@ -142,7 +142,7 @@ impl UserPeer {
     pub async fn create(
         user_id: Uuid,
         pubkey: &PublicKey,
-        kem_key: &SignedKemKey,
+        kem_key: &Signed<KemPublicKey>,
         label: Option<&str>,
         kind: PeerKind,
         db: &Database,
@@ -160,7 +160,7 @@ impl UserPeer {
         .bind(label)
         .bind(kind.as_str())
         .bind(thumbprint)
-        .bind(DbSignedKemKey::from(kem_key.clone()))
+        .bind(DbSigned::<KemPublicKey>::from(kem_key.clone()))
         .fetch_one(&**db)
         .await
     }

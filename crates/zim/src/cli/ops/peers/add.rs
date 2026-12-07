@@ -53,7 +53,7 @@ pub enum AddError {
     #[error(transparent)]
     Api(#[from] ApiError),
     #[error("invalid --kem-key: {0}")]
-    KemKey(#[from] zim_crypto::KemError),
+    KemKey(#[from] zim_crypto::SignedError),
 }
 
 #[async_trait]

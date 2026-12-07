@@ -19,7 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 use zim_core::vault::{Head, VaultId};
-use zim_crypto::{PublicKey, SignedKemKey};
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
 
 // ─── Head ───────────────────────────────────────────────────────────
 
@@ -139,7 +139,7 @@ pub struct KemKeyRequest;
 /// harvest-now-decrypt-later.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KemKeyReply {
-    pub key: SignedKemKey,
+    pub key: Signed<KemPublicKey>,
 }
 
 // ─── Head advanced (push) ───────────────────────────────────────────

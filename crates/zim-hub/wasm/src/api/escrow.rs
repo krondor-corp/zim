@@ -49,7 +49,7 @@ pub(super) struct SelfEnroll {
     pub(super) kind: String,
     pub(super) challenge: String,
     pub(super) signature: String,
-    /// The key's signed X-Wing public key (`SignedKemKey` text form).
+    /// The key's signed X-Wing public key (`Signed<KemPublicKey>` text form).
     pub(super) kem_key: String,
 }
 impl HubRequest for SelfEnroll {

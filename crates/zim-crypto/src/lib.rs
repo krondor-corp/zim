@@ -25,7 +25,7 @@ mod signed;
 pub use ed25519_dalek::Signature;
 pub use jwt::{JwtClaims, JwtError};
 pub use kem::{
-    KemError, KemPublicKey, KemSecretKey, SignedKemKey, KEM_CIPHERTEXT_SIZE, KEM_PUBLIC_KEY_SIZE,
+    KemError, KemPublicKey, KemSecretKey, KEM_CIPHERTEXT_SIZE, KEM_PUBLIC_KEY_SIZE,
     KEM_SHARED_SECRET_SIZE,
 };
 pub use keys::{PrivateKey, PublicKey, SharingPrivateKey, SharingPublicKey};

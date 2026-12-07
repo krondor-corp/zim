@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use zim_crypto::{PublicKey, SignedKemKey};
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
 
 use crate::database::models::{EnrollChallenge, PeerKind, UserPeer, UserPeerListItem};
 use crate::http::auth::RequireUser;
@@ -130,7 +130,7 @@ pub struct SelfEnrollBody {
     /// `challenge_bytes || pubkey_bytes`.
     pub signature: String,
     /// The device's X-Wing public key signed by `pubkey` — text form of
-    /// [`SignedKemKey`]. Vault shares for this device are sealed to it.
+    /// [`Signed<KemPublicKey>`]. Vault shares for this device are sealed to it.
     pub kem_key: String,
 }
 
@@ -192,7 +192,7 @@ async fn self_enroll(
     // 4b. The KEM key must be signed by the same device key — the hub
     //     stores and republishes it, and never vouches for one it has
     //     not checked.
-    let kem_key = match body.kem_key.parse::<SignedKemKey>() {
+    let kem_key = match body.kem_key.parse::<Signed<KemPublicKey>>() {
         Ok(k) if k.verify(&pubkey).is_ok() => k,
         Ok(_) => {
             return (StatusCode::UNAUTHORIZED, "kem_key is not signed by pubkey").into_response()

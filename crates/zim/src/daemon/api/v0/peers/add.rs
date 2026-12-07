@@ -3,7 +3,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
-use zim_crypto::SignedKemKey;
+use zim_crypto::{KemPublicKey, Signed};
 use zim_did::Did;
 
 use crate::daemon::api::client::ApiRequest;
@@ -31,7 +31,7 @@ pub struct AddRequest {
     /// against `did` before it is cached. Without it the daemon asks
     /// the peer itself.
     #[serde(default)]
-    pub kem_key: Option<SignedKemKey>,
+    pub kem_key: Option<Signed<KemPublicKey>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

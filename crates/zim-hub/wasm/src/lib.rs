@@ -220,7 +220,7 @@ pub fn sign_enroll_challenge(challenge_hex: &str) -> Result<String, JsError> {
 }
 
 /// The session key's X-Wing public key signed by its Ed25519 identity
-/// (`SignedKemKey` text form) — registered with the hub at enrolment so
+/// (`Signed<KemPublicKey>` text form) — registered with the hub at enrolment so
 /// others can seal vault shares to this account's web key.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn session_signed_kem_key() -> Result<String, JsError> {

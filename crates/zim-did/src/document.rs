@@ -18,7 +18,7 @@
 //! [`DidResolver`]: crate::DidResolver
 
 use serde::{Deserialize, Serialize};
-use zim_crypto::{KemPublicKey, PublicKey, SignedKemKey};
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
 
 use crate::did_key::did_key_decode;
 
@@ -68,9 +68,9 @@ pub struct KeyAgreement {
     pub id: String,
 
     /// The X-Wing public key and its owner's signature over it (see
-    /// [`SignedKemKey`]); unpadded base64url.
+    /// [`Signed<KemPublicKey>`]); unpadded base64url.
     #[serde(rename = "signedKemKey")]
-    pub signed_kem_key: SignedKemKey,
+    pub signed_kem_key: Signed<KemPublicKey>,
 }
 
 /// One key. Just a human-addressable name and the key material —

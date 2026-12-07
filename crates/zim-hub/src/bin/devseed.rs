@@ -36,7 +36,7 @@
 use std::path::PathBuf;
 
 use anyhow::{anyhow, Context};
-use zim_crypto::{PublicKey, SignedKemKey};
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
 use zim_hub::database::models::{PeerKind, User, UserPeer};
 use zim_hub::database::types::DbAuthProvider;
 use zim_hub::Database;
@@ -49,7 +49,7 @@ struct Peer {
     label: Option<String>,
     pubkey: PublicKey,
     /// The daemon's signed X-Wing key, verified against `pubkey`.
-    kem_key: SignedKemKey,
+    kem_key: Signed<KemPublicKey>,
 }
 
 #[tokio::main]
@@ -181,7 +181,7 @@ fn parse_peers(args: impl Iterator<Item = String>) -> anyhow::Result<Vec<Peer>> 
             .ok_or_else(|| anyhow!("`{keys}`: expected PUBKEYHEX,KEMKEY"))?;
         let pubkey =
             PublicKey::from_hex(hex.trim()).map_err(|e| anyhow!("bad pubkey hex `{hex}`: {e}"))?;
-        let kem_key: SignedKemKey = kem
+        let kem_key: Signed<KemPublicKey> = kem
             .parse()
             .map_err(|e| anyhow!("bad kem key for `{hex}`: {e}"))?;
         kem_key

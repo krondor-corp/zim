@@ -20,7 +20,7 @@ pub struct IdentityResponse {
     /// Hex-encoded Ed25519 public key.
     pub node_id: String,
     /// This peer's X-Wing public key signed by `node_id` — the text
-    /// form of `zim_crypto::SignedKemKey`. Hand it to whoever needs to
+    /// form of `zim_crypto::Signed<KemPublicKey>`. Hand it to whoever needs to
     /// share with this peer without dialing it first.
     pub kem_key: String,
 }

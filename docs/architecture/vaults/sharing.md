@@ -61,10 +61,10 @@ shares, and reach targets.
 
 Each key holder derives an X-Wing (X25519 + ML-KEM-768) keypair from its seed:
 `PrivateKey::kem()` in `zim-crypto` runs HKDF-SHA256 over the seed with the
-label `zim/kem/xwing/v1`. The public half travels as a `SignedKemKey`: the
+label `zim/kem/xwing/v1`. The public half travels as a `Signed<KemPublicKey>`: the
 1216-byte key plus an Ed25519 signature by the same holder over
 `"zim/kem-binding/v1" || kem_pk`. Its text form is unpadded base64url. Every
-consumer calls `SignedKemKey::verify(owner)` before using the key.
+consumer calls `Signed<KemPublicKey>::verify(owner)` before using the key.
 
 Where a sharer finds a recipient's key:
 
@@ -75,7 +75,7 @@ Where a sharer finds a recipient's key:
 | The hub itself (publishing only; the hub is never a vault member) | `keyAgreement` in `/.well-known/did.json`. |
 
 The hub stores the signed key in `user_peers.kem_key` as a BLOB of its raw
-bytes, read through `DbSignedKemKey`; a daemon stores a contact's key in
+bytes, read through `DbSigned<KemPublicKey>`; a daemon stores a contact's key in
 `contacts.kem_pk` the same way, through `DbKemPublicKey`. A stored value that
 does not decode fails the read of that row. It is never treated as a missing
 key. Both enrollment paths

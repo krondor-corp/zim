@@ -26,13 +26,16 @@ so it is distributed, always signed by the identity key it belongs to:
 - **Hub enrollment** registers it. The hub checks the signature, stores it,
   and publishes it in the account's `did:web` document under `keyAgreement`
   and in the device roster. The hub's own document lists the hub's key.
-- **Pairing daemons** (`zim peers add`) fetches it once over the peer
-  connection, checks the signature, and stores it with the contact. A contact
-  can also be added with the key attached. If the peer was unreachable, the
-  contact is stored without a key and pairing has to be run again before a
-  vault can be shared with it.
+- **Pairing daemons** (`zim peers add`) pings the peer, takes the key from its
+  pong, checks the signature, and stores identity and key together in one
+  write. A peer can also be added with the key attached. A stored key always
+  has its key agreement key: if the peer is unreachable and no key is
+  attached, nothing is added.
 - **`did:web` resolution** returns each device's identity key paired with its
-  key agreement key. Every listed device must have one that it signed. A
+  key agreement key and its **reach**: `peer` (dialed directly) or `relay`
+  (delivered to the named hub's key). Every listed device must have a key
+  agreement key that it signed, and a reach. An account's document has exactly
+  one relayed key. A
   document that lists a device without it, or with an entry that does not
   verify, is rejected as a whole; no device of that account is shared with.
   The same goes for an entry no listed device signed, an entry named under a
@@ -40,9 +43,40 @@ so it is distributed, always signed by the identity key it belongs to:
   devices, and a document carrying fields zim does not define: zim reads only
   documents a zim hub wrote.
 
+### The peer book holds keys
+
+A daemon's peer book has one record per **key**, not per DID. Each record is
+the key's identity and key agreement key (verified together, written together),
+plus:
+
+- its **reach**: `Peer` (dial it) or `Relay { peer }` (push to that hub's key);
+- its **source**: `Peer` (the peer handed it to us, by pairing or attached to
+  `peers add`) or `Resolved { did }` (learned by resolving that `did:web`);
+- whether it is trusted, and the name the user gave it.
+
+An account is the set of keys resolved from its `did:web`. Removing an account
+removes every one of them. Finding the keys for a DID is tiered:
+
+1. The peer book. No network.
+2. Only if nothing is stored for the DID, and only for a `did:web`: resolve it
+   through its hub, verify it, and store it.
+
+So an account is resolved once, not on every share, and a daemon recognises a
+push from a stored key, or from the hub a stored key is reached through, from
+the book alone. Sharing with a stored account works while its hub is down.
+
+An account has exactly one relayed key, and the first resolution pins it. It
+never rotates. Dialed keys come and go: `zim hub peers sync` writes your own
+account's devices as keys resolved from your account, and adding an account
+again re-resolves its keys. If any such resolve returns a relayed key other
+than the pinned one, it fails (`ResolveError::WebKeyChanged`), nothing is
+stored, and nothing is sealed. The only way past it is to remove the account
+and add it again. A key already held as one account's is never taken over by
+another account's document.
+
 A bare `did:key` names an identity key and nothing else, so it is not
 something a vault can be shared to on its own. A daemon is shared with as a
-paired contact; an account is shared with by its `did:web`.
+paired peer; an account is shared with by its `did:web`.
 
 Whoever seals to a key agreement key first verifies that signature against the
 identity they meant to share with. The hub passes keys on; it cannot substitute

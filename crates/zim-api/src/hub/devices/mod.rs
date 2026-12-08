@@ -10,7 +10,7 @@ pub use remove::RemoveDeviceRequest;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use zim_crypto::{KemPublicKey, PublicKey, Signed};
-use zim_did::Did;
+use zim_did::{Did, KeyReach};
 
 use super::wire;
 
@@ -61,6 +61,10 @@ pub struct Device {
     pub kem_key: Signed<KemPublicKey>,
     pub label: Option<String>,
     pub kind: DeviceKind,
+    /// Where a push for this key is delivered: dialed, or handed to
+    /// the hub that holds it. The same reach the account's DID
+    /// document gives the key.
+    pub reach: KeyReach,
     #[serde(default, with = "wire::timestamp")]
     pub created_at: Option<DateTime<Utc>>,
 }

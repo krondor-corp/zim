@@ -3,8 +3,9 @@
 //! **Deliberately minimal, and NOT a claim of W3C DID Core
 //! conformance.** Zim uses a DID document for exactly one thing:
 //! *identifier → current key list* — the Ed25519 identity keys
-//! (`verificationMethod`) and, for each, the post-quantum key to seal
-//! vault shares to (`keyAgreement`). We keep the spec's field names
+//! (`verificationMethod`, each with its `reach`: dialed, or through a
+//! hub) and, for each, the post-quantum key to seal vault shares to
+//! (`keyAgreement`). We keep the spec's field names
 //! (`verificationMethod`, `publicKeyMultibase`, `keyAgreement`) so the shape stays
 //! recognizable, but we neither emit nor honor the spec's semantic
 //! surface — no `controller` (delegation), no `type` (suite
@@ -30,6 +31,8 @@ use zim_crypto::{KemPublicKey, PublicKey, Signed};
 use crate::did::Did;
 use crate::did_key::{did_key_decode, did_key_encode};
 use crate::did_url::DidUrl;
+use crate::reach::KeyReach;
+use crate::web_did::WebDid;
 
 /// Resolved DID document: the identifier + its current keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,13 +42,14 @@ pub struct DidDocument {
     keys: Vec<DocumentKey>,
 }
 
-/// One device in a document: its identity key and the KEM key that
-/// identity signed.
+/// One device in a document: its identity key, the KEM key that
+/// identity signed, and how it is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentKey {
     sign_id: PublicKey,
     kem_pk: KemPublicKey,
     signed_kem_key: Signed<KemPublicKey>,
+    reach: KeyReach,
 }
 
 impl DocumentKey {
@@ -57,6 +61,11 @@ impl DocumentKey {
     /// Its X-Wing key, already verified against [`Self::sign_id`].
     pub fn kem_pk(&self) -> &KemPublicKey {
         &self.kem_pk
+    }
+
+    /// Where to deliver to this key: dialed, or through a hub.
+    pub fn reach(&self) -> KeyReach {
+        self.reach
     }
 }
 
@@ -72,22 +81,31 @@ pub enum DocumentError {
     UnsignedKemKey(String),
     #[error("key agreement entry {0} is not signed by any listed device")]
     UnboundKeyAgreement(String),
+    #[error("account {0} lists no key reached through a relay")]
+    NoRelayKey(String),
+    #[error("account {0} lists more than one key reached through a relay")]
+    SeveralRelayKeys(String),
 }
 
 impl DidDocument {
     /// A document for `id` listing `keys`: each identity key with the
-    /// KEM key it signed. Fails if there are none, or if a KEM key is
-    /// not signed by the identity key beside it.
+    /// KEM key it signed and its reach. Fails if there are none, or if
+    /// a KEM key is not signed by the identity key beside it.
+    ///
+    /// An account (`did:web:<host>:<path…>`) lists exactly one key with
+    /// a [`KeyReach::Relay`] reach: the one key the account keeps for
+    /// life, where its dialed keys come and go. Whoever resolves the
+    /// account pins it, so a document with none, or two, is refused.
     ///
     /// The signature is Ed25519, i.e. classical: forging it is an
     /// *active* attack at share time, not harvest-now-decrypt-later.
     pub fn new(
         id: Did,
-        keys: impl IntoIterator<Item = (PublicKey, Signed<KemPublicKey>)>,
+        keys: impl IntoIterator<Item = (PublicKey, Signed<KemPublicKey>, KeyReach)>,
     ) -> Result<Self, DocumentError> {
         let keys = keys
             .into_iter()
-            .map(|(sign_id, signed_kem_key)| {
+            .map(|(sign_id, signed_kem_key, reach)| {
                 let kem_pk = signed_kem_key
                     .verify(&sign_id)
                     .map_err(|_| DocumentError::UnsignedKemKey(sign_id.to_hex()))?
@@ -96,11 +114,21 @@ impl DidDocument {
                     sign_id,
                     kem_pk,
                     signed_kem_key,
+                    reach,
                 })
             })
             .collect::<Result<Vec<_>, DocumentError>>()?;
         if keys.is_empty() {
             return Err(DocumentError::NoKeys);
+        }
+        let is_account = WebDid::try_from(id.clone()).is_ok_and(|did| !did.is_host());
+        if is_account {
+            let relays = keys.iter().filter(|key| key.reach.relay().is_some());
+            match relays.count() {
+                1 => {}
+                0 => return Err(DocumentError::NoRelayKey(id.to_string())),
+                _ => return Err(DocumentError::SeveralRelayKeys(id.to_string())),
+            }
         }
         Ok(Self { id, keys })
     }
@@ -115,6 +143,12 @@ impl DidDocument {
     /// Every device the document lists. Never empty.
     pub fn keys(&self) -> &[DocumentKey] {
         &self.keys
+    }
+
+    /// The account's one key reached through a relay — the key that
+    /// never rotates. A host's own document has none.
+    pub fn relay_key(&self) -> Option<&DocumentKey> {
+        self.keys.iter().find(|key| key.reach.relay().is_some())
     }
 
     /// The first listed device: for a host's own document, the host.
@@ -154,6 +188,9 @@ mod wire {
         /// there is no `type` field.
         #[serde(rename = "publicKeyMultibase")]
         public_key_multibase: String,
+        /// Where to deliver to this key. Required: a key with no
+        /// stated reach cannot be delivered to.
+        reach: KeyReach,
     }
 
     /// One KEM key, bound to an identity key by that key's signature.
@@ -202,7 +239,7 @@ mod wire {
                     .and_then(Option::take)
                     .ok_or_else(|| DocumentError::UnsignedKemKey(method.id.to_string()))?
                     .signed_kem_key;
-                keys.push((sign_id, signed_kem_key));
+                keys.push((sign_id, signed_kem_key, method.reach));
             }
             if let Some(stray) = agreements.into_iter().flatten().next() {
                 return Err(DocumentError::UnboundKeyAgreement(stray.id.to_string()));
@@ -223,6 +260,7 @@ mod wire {
                 .map(|(i, key)| VerificationMethod {
                     id: DidUrl::new(did.clone(), format!("key-{i}")),
                     public_key_multibase: did_key_encode(&key.sign_id),
+                    reach: key.reach,
                 })
                 .collect();
             let key_agreement = doc
@@ -252,11 +290,29 @@ mod tests {
 
     const BOB: &str = "did:web:hub.example.com:u:bob";
 
+    /// A dialed key's entry.
     fn method(key: &PrivateKey, index: usize) -> serde_json::Value {
         json!({
             "id": format!("{BOB}#key-{index}"),
             "publicKeyMultibase": did_key_encode(&key.public()),
+            "reach": {"type": "peer"},
         })
+    }
+
+    /// The entry of a key reached through `hub`.
+    fn relayed(key: &PrivateKey, index: usize, hub: &PublicKey) -> serde_json::Value {
+        let mut entry = method(key, index);
+        entry["reach"] = json!({"type": "relay", "peer": hub.to_hex()});
+        entry
+    }
+
+    fn dialed(key: &PrivateKey) -> (PublicKey, Signed<KemPublicKey>, KeyReach) {
+        (key.public(), key.signed_kem_key(), KeyReach::Peer)
+    }
+
+    fn via(key: &PrivateKey, hub: &PublicKey) -> (PublicKey, Signed<KemPublicKey>, KeyReach) {
+        let reach = KeyReach::Relay { peer: *hub };
+        (key.public(), key.signed_kem_key(), reach)
     }
 
     fn agreement(signer: &PrivateKey, index: usize) -> serde_json::Value {
@@ -276,27 +332,22 @@ mod tests {
 
     #[test]
     fn bobs_document_lists_each_device_with_the_kem_key_it_signed() {
+        let hub = PrivateKey::generate().public();
         let laptop = PrivateKey::generate();
         let browser = PrivateKey::generate();
 
-        // The hub builds Bob's document from his enrolled devices.
-        let doc = DidDocument::new(
-            bob(),
-            [
-                (laptop.public(), laptop.signed_kem_key()),
-                (browser.public(), browser.signed_kem_key()),
-            ],
-        )
-        .unwrap();
+        // The hub builds Bob's document from his enrolled devices: a
+        // laptop that is dialed, and a browser key reached through it.
+        let doc = DidDocument::new(bob(), [dialed(&laptop), via(&browser, &hub)]).unwrap();
 
         // On the wire it keeps the spec's names, one entry per device
-        // in each list.
+        // in each list, and each key says how it is reached.
         let wire = serde_json::to_value(&doc).unwrap();
         assert_eq!(
             wire,
             json!({
                 "id": BOB,
-                "verificationMethod": [method(&laptop, 0), method(&browser, 1)],
+                "verificationMethod": [method(&laptop, 0), relayed(&browser, 1, &hub)],
                 "keyAgreement": [agreement(&laptop, 0), agreement(&browser, 1)],
             })
         );
@@ -309,15 +360,21 @@ mod tests {
         let devices: Vec<_> = read
             .keys()
             .iter()
-            .map(|k| (k.sign_id(), k.kem_pk().clone()))
+            .map(|k| (k.sign_id(), k.kem_pk().clone(), k.reach()))
             .collect();
         assert_eq!(
             devices,
             vec![
-                (laptop.public(), laptop.kem().public()),
-                (browser.public(), browser.kem().public()),
+                (laptop.public(), laptop.kem().public(), KeyReach::Peer),
+                (
+                    browser.public(),
+                    browser.kem().public(),
+                    KeyReach::Relay { peer: hub }
+                ),
             ]
         );
+        // The browser key is the one Alice will pin.
+        assert_eq!(read.relay_key().unwrap().sign_id(), browser.public());
     }
 
     #[test]
@@ -378,7 +435,8 @@ mod tests {
             .contains("not signed by any listed device"));
 
         // The hub's own code cannot build such a document either.
-        let built = DidDocument::new(bob(), [(browser.public(), mallory.signed_kem_key())]);
+        let reach = KeyReach::Peer;
+        let built = DidDocument::new(bob(), [(browser.public(), mallory.signed_kem_key(), reach)]);
         assert_eq!(
             built,
             Err(DocumentError::UnsignedKemKey(browser.public().to_hex()))
@@ -410,7 +468,11 @@ mod tests {
         // A verification method that is not an ed25519 key.
         let not_a_key = json!({
             "id": BOB,
-            "verificationMethod": [{"id": format!("{BOB}#key-0"), "publicKeyMultibase": "zNope"}],
+            "verificationMethod": [{
+                "id": format!("{BOB}#key-0"),
+                "publicKeyMultibase": "zNope",
+                "reach": {"type": "peer"},
+            }],
             "keyAgreement": [agreement(&laptop, 0)],
         });
         assert!(parse(not_a_key).unwrap_err().contains("not an ed25519 key"));
@@ -462,5 +524,48 @@ mod tests {
         });
         assert!(parse(no_fragment).is_err());
         assert!(parse(no_id).is_err());
+    }
+
+    #[test]
+    fn an_account_document_has_exactly_one_key_reached_through_a_relay() {
+        let hub = PrivateKey::generate().public();
+        let laptop = PrivateKey::generate();
+        let browser = PrivateKey::generate();
+        let phone = PrivateKey::generate();
+
+        // Bob's account with only dialed keys: nothing for Alice to pin.
+        assert_eq!(
+            DidDocument::new(bob(), [dialed(&laptop)]),
+            Err(DocumentError::NoRelayKey(BOB.to_string()))
+        );
+        let none = parse(json!({
+            "id": BOB,
+            "verificationMethod": [method(&laptop, 0)],
+            "keyAgreement": [agreement(&laptop, 0)],
+        }));
+        assert!(none.unwrap_err().contains("no key reached through a relay"));
+
+        // Two relayed keys: one of them is not Bob's.
+        assert_eq!(
+            DidDocument::new(bob(), [via(&browser, &hub), via(&phone, &hub)]),
+            Err(DocumentError::SeveralRelayKeys(BOB.to_string()))
+        );
+
+        // A key with no stated reach does not parse at all.
+        let mut silent = method(&laptop, 0);
+        silent.as_object_mut().unwrap().remove("reach");
+        let unstated = parse(json!({
+            "id": BOB,
+            "verificationMethod": [silent, relayed(&browser, 1, &hub)],
+            "keyAgreement": [agreement(&laptop, 0), agreement(&browser, 1)],
+        }));
+        assert!(unstated.is_err());
+
+        // The hub's own document is not an account: its one key is
+        // the hub, dialed.
+        let host = Did::parse("did:web:hub.example.com").unwrap();
+        let hub_key = PrivateKey::generate();
+        let doc = DidDocument::new(host, [dialed(&hub_key)]).unwrap();
+        assert!(doc.relay_key().is_none());
     }
 }

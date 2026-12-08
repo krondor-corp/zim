@@ -1,13 +1,15 @@
 //! Learning a peer's X-Wing public key from its pong.
 //!
-//! A `did:key` contact names only an Ed25519 identity; the KEM key a
+//! A `did:key` names only an Ed25519 identity; the KEM key a
 //! vault share is sealed to cannot be derived from it. The sharer pings
 //! the peer and accepts the key in the pong only if the identity it
 //! dialed signed it.
 
 use zim_crypto::PrivateKey;
-use zim_did::Did;
-use zim_peer::{BlobsProvider, MemoryPeerStore, MemoryVaultLog, Peer, PeerStore};
+use zim_did::KeyReach;
+use zim_peer::{
+    BlobsProvider, KeySource, MemoryPeerStore, MemoryVaultLog, Peer, PeerEntry, PeerStore,
+};
 
 async fn make_peer() -> Peer<MemoryVaultLog> {
     Peer::builder()
@@ -20,19 +22,14 @@ async fn make_peer() -> Peer<MemoryVaultLog> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn alice_pings_bob_and_caches_the_kem_key_in_his_pong() {
+async fn alice_pings_bob_and_stores_him_with_the_kem_key_in_his_pong() {
     let alice = make_peer().await;
     let bob = make_peer().await;
     alice.introduce(bob.node_addr()).unwrap();
 
-    // Alice knows Bob only by his Ed25519 identity.
+    // Alice knows Bob only by his Ed25519 identity, which is not yet
+    // enough to put him in her book.
     let contacts = MemoryPeerStore::new();
-    let bob_did = Did::from_key(&bob.id());
-    contacts
-        .upsert("bob", bob_did.clone(), false, None)
-        .await
-        .unwrap();
-    assert_eq!(contacts.get("bob").await.unwrap().unwrap().kem_pk, None);
 
     // She pings his daemon. The pong carries his KEM key, signed by the
     // identity she dialed, so it verifies.
@@ -44,12 +41,18 @@ async fn alice_pings_bob_and_caches_the_kem_key_in_his_pong() {
     let mallory = PrivateKey::generate().public();
     assert!(pong.kem_key.verify(&mallory).is_err());
 
-    // Cached: next time she can share with Bob while he is offline.
-    contacts.set_kem_pk(&bob_did, &kem_pk).await.unwrap();
-    assert_eq!(
-        contacts.get("bob").await.unwrap().unwrap().kem_pk,
-        Some(kem_pk)
-    );
+    // Bob goes into her book in one write, key included: next time
+    // she can share with him while he is offline.
+    let bob_entry = PeerEntry {
+        sign_id: bob.id(),
+        kem_pk,
+        reach: KeyReach::Peer,
+        source: KeySource::Peer,
+        trusted: false,
+        label: "bob".into(),
+    };
+    contacts.upsert(bob_entry.clone()).await.unwrap();
+    assert_eq!(contacts.get(&bob.id()).await.unwrap(), Some(bob_entry));
 }
 
 #[tokio::test(flavor = "multi_thread")]

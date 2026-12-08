@@ -378,8 +378,8 @@ where
     }
 
     /// `peer`'s X-Wing public key, from a verified [`ping`](Self::ping).
-    /// The result is safe to seal a share to (and to cache — see
-    /// [`PeerStore::set_kem_pk`](crate::PeerStore::set_kem_pk)).
+    /// The result is safe to seal a share to, and to store with the
+    /// identity in its [`PeerEntry`](crate::PeerEntry).
     pub async fn fetch_kem_key(&self, peer: PublicKey) -> anyhow::Result<KemPublicKey> {
         Ok(self.ping(peer).await?.1)
     }

@@ -24,9 +24,9 @@ use axum::routing::get;
 use axum::{Json, Router};
 use uuid::Uuid;
 // Emit the same document type the daemons/SDK parse — one definition.
-use zim_did::{Did, DidDocument};
+use zim_did::{Did, DidDocument, KeyReach};
 
-use crate::database::models::UserPeer;
+use crate::database::models::{PeerKind, UserPeer};
 use crate::state::AppState;
 
 pub fn router(state: AppState) -> Router<AppState> {
@@ -63,12 +63,30 @@ async fn did_doc(State(state): State<AppState>, Path(user_id): Path<String>) -> 
         }
     };
 
+    // An account is resolvable once it has its browser key: that is
+    // the one key reached through this hub, which resolvers pin. Until
+    // then there is no document to serve.
+    if !peers.iter().any(|p| p.peer_kind() == Some(PeerKind::Web)) {
+        return (StatusCode::NOT_FOUND, "no such identity").into_response();
+    }
+
     // Each device with the KEM key it enrolled. Enrollment checked the
     // signature; a row that fails it now is not served as a keyless
     // device, it fails the document.
-    let keys = peers
-        .iter()
-        .filter_map(|p| Some((p.peer_pubkey()?, p.kem_key().clone())));
+    //
+    // Each key says where it is reached. The browser key has no
+    // endpoint of its own, so it is reached through this hub; whoever
+    // resolves the account pins it. An account has exactly one (the
+    // `user_peers_one_web_per_user` index), and a document without it
+    // is refused by `DidDocument::new`.
+    let hub = state.peer.secret().public();
+    let keys = peers.iter().filter_map(|p| {
+        let reach = match p.peer_kind()? {
+            PeerKind::Web => KeyReach::Relay { peer: hub },
+            PeerKind::Daemon => KeyReach::Peer,
+        };
+        Some((p.peer_pubkey()?, p.kem_key().clone(), reach))
+    });
     match DidDocument::new(user_did, keys) {
         Ok(doc) => Json(doc).into_response(),
         Err(e) => {

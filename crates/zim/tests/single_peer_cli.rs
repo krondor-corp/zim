@@ -249,8 +249,22 @@ fn an_unpaired_daemon_seals_new_vaults_to_itself_only() {
     // Alice's daemon trusts her laptop, but has never paired with a hub —
     // there's no account roster to seal to, and trusted contacts aren't
     // a standing grant.
-    let laptop = "did:key:z6MkhRyfTs7rjRgee1sfHKbTRHYMPnFwufPsTyQZTrZF9GB9";
-    run(&home, &["peers", "add", "laptop", laptop, "--trust"]);
+    // The laptop is offline, so its KEM key comes pasted with the contact.
+    let laptop = zim_crypto::PrivateKey::generate();
+    let laptop_did = zim_did::Did::from_key(&laptop.public()).to_string();
+    let laptop_kem_key = laptop.signed_kem_key().to_string();
+    run(
+        &home,
+        &[
+            "peers",
+            "add",
+            "laptop",
+            &laptop_did,
+            "--trust",
+            "--kem-key",
+            &laptop_kem_key,
+        ],
+    );
 
     let (create, _) = run(&home, &["vault", "create", "notes"]);
     let created: serde_json::Value = serde_json::from_str(create.trim()).expect("create json");

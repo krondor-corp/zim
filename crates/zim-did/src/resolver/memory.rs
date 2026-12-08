@@ -45,7 +45,8 @@ mod tests {
     async fn returns_the_stored_document() {
         let hub = zim_crypto::PrivateKey::generate();
         let did = Did::parse("did:web:hub.example.com").unwrap();
-        let doc = DidDocument::new(did.clone(), [(hub.public(), hub.signed_kem_key())]).unwrap();
+        let key = (hub.public(), hub.signed_kem_key(), crate::KeyReach::Peer);
+        let doc = DidDocument::new(did.clone(), [key]).unwrap();
         let mut docs = HashMap::new();
         docs.insert("did:web:hub.example.com".into(), doc.clone());
         let r = StaticResolver::new(docs);

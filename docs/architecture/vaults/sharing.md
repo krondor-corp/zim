@@ -41,8 +41,9 @@ Both create paths seal to the whole account roster:
 - **Browser** — resolves the user's `did:web` document to every enrolled key;
   the browser owner share is reached via the hub.
 - **Daemon** — when `hub-session.json` exists, reads the hub's device roster
-  (`GET /api/v0/devices`, the same call `zim hub peers sync` makes). Daemon
-  devices are direct shares; `web` devices are reached via the hub's key. A
+  (`GET /api/v0/devices`, the same call `zim hub peers sync` makes). Each
+  device carries its reach: dialed keys are direct shares; a relayed key is
+  reached via the hub key the roster names. A
   roster lookup failure fails the create rather than silently sealing to the
   owner only. An unpaired daemon, or `zim vault create --private`, seals to the
   daemon alone.
@@ -70,13 +71,16 @@ Where a sharer finds a recipient's key:
 
 | Recipient | Source |
 | --- | --- |
-| Account (`did:web`) | `keyAgreement` in the DID document. `zim_did::resolve_reaches` returns each device as `Reach { client, kem, .. }`; `kem` is `None` when the device has no entry it signed. |
-| Daemon (`did:key`) | The contacts `kem_pk` column. It is filled by `zim peers add` (from `--kem-key`, else from the peer's pong to a `Ping`) and by `zim hub peers sync` (from the device roster). `SyncCoordinator::fetch_kem_key` does the ask-and-verify. |
+| Account (`did:web`) | The peer book: every `PeerEntry` whose `source` is `KeySource::Resolved { did }`, each with its `sign_id`, `kem_pk` and `reach` (`KeyReach::Peer` or `KeyReach::Relay { peer }`). `zim_peer::keys_for` reads the store and resolves through the hub (`zim_did::resolve_members`, from the document's verification methods and `keyAgreement`) only when nothing is stored for the DID, storing the result. `zim peers add` on an account re-resolves it with `zim_peer::refresh_account`. Every write of an account goes through `zim_peer::write_account`, which refuses a resolution whose relayed key differs from the pinned one (`ResolveError::WebKeyChanged`) or that lists another account's key, before writing anything. |
+| Daemon (`did:key`) | Its `PeerEntry`, `source` `KeySource::Peer`. `zim peers add` (from `--kem-key`, else from the peer's pong to a `Ping`, via `SyncCoordinator::fetch_kem_key`) verifies the key and writes the whole record in one `PeerStore::upsert`. A stored key without a KEM key does not exist. |
+| Your own devices | `zim hub peers sync` reads the roster (`GET /api/v0/devices`: the account DID and each device with its `reach`), verifies each device's KEM key against its identity, and writes them through `write_account` as `Resolved { your account }`. A device that fails verification is listed as rejected in the output. |
 | The hub itself (publishing only; the hub is never a vault member) | `keyAgreement` in `/.well-known/did.json`. |
 
 The hub stores the signed key in `user_peers.kem_key` as a BLOB of its raw
-bytes, read through `DbSigned<KemPublicKey>`; a daemon stores a contact's key in
-`contacts.kem_pk` the same way, through `DbKemPublicKey`. A stored value that
+bytes, read through `DbSigned<KemPublicKey>`; a daemon stores each key in
+its `peers` table (`sign_id`, `kem_pk`, `reach`, `source`, `trusted`, `label`),
+every column read through a typed wrapper (`DbPublicKey`, `DbKemPublicKey`,
+`DbKeyReach`, `DbKeySource`). A stored value that
 does not decode fails the read of that row. It is never treated as a missing
 key. Both enrollment paths
 (`POST /api/v0/devices/self` and the signed `device-code/poll`) reject a key
@@ -90,8 +94,10 @@ classical construction until the manifest format changes.
 
 Inbound announcements pass through `AcceptPolicy` before a pull begins:
 
-- A daemon accepts an update for an existing vault, or a new vault from a known
-  contact.
+- A daemon accepts an update for an existing vault, or a new vault from a key
+  in its peer book or the hub a stored key is reached through
+  (`PeerStore::knows`). It reads the store only; nothing is resolved per
+  inbound push.
 - A hub requires both the sender and hosted recipient to be enrolled devices,
   or that the sender belongs to a user who published the vault.
 - Blob connections are gated separately by the same policy boundary.

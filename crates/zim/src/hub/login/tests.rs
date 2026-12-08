@@ -38,6 +38,8 @@ struct MockHub {
     /// The pubkey the daemon committed to at `start`.
     committed: Arc<Mutex<Option<zim_crypto::PublicKey>>>,
     polls: Arc<Mutex<u32>>,
+    /// The hub's own identity, listed in its DID document.
+    key: Arc<PrivateKey>,
 }
 
 impl MockHub {
@@ -48,6 +50,7 @@ impl MockHub {
             approval,
             committed: Arc::default(),
             polls: Arc::default(),
+            key: Arc::new(PrivateKey::generate()),
         };
         let router = Router::new()
             .route("/api/v0/auth/device-code/start", post(start_code))
@@ -104,8 +107,14 @@ async fn poll_code(State(hub): State<MockHub>, Json(body): Json<DeviceCodePollBo
     }
 }
 
-async fn did_doc(State(hub): State<MockHub>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "id": hub.did() }))
+async fn did_doc(State(hub): State<MockHub>) -> Json<zim_did::DidDocument> {
+    let did = zim_did::Did::parse(&hub.did()).unwrap();
+    let key = (
+        hub.key.public(),
+        hub.key.signed_kem_key(),
+        zim_did::KeyReach::Peer,
+    );
+    Json(zim_did::DidDocument::new(did, [key]).unwrap())
 }
 
 /// A `$ZIM_HOME` with a fresh identity, as `zim init` leaves it.
@@ -157,13 +166,17 @@ async fn alice_pairs_laptop_after_approving_on_hub() {
     assert_eq!(session.hub_url, hub.url());
     assert_eq!(session.enrolled_pubkey, key.public().to_hex());
 
-    // --- …and the hub is an untrusted contact under the hub's own DID ---
+    // --- …and the hub's key is in the book, untrusted, under its own DID ---
     assert_eq!(out.hub_did.as_deref(), Some(hub.did().as_str()));
     assert_eq!(out.hub_nick.as_deref(), Some("hub"));
     let peers = peer_book(home.path()).await;
     assert_eq!(peers.len(), 1);
-    assert_eq!(peers[0].nick, "hub");
-    assert_eq!(peers[0].identity.to_string(), hub.did());
+    assert_eq!(peers[0].label, "hub");
+    assert_eq!(peers[0].account().unwrap().as_str(), hub.did());
+    // The hub's key itself is stored, so its pushes are recognised
+    // without asking it who it is.
+    assert_eq!(peers[0].sign_id, hub.key.public());
+    assert_eq!(peers[0].reach, zim_did::KeyReach::Peer);
     assert!(
         !peers[0].trusted,
         "a hub relays; it never holds vault shares"

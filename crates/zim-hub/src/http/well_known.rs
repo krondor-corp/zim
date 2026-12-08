@@ -19,7 +19,7 @@ use axum::Json;
 use axum::Router;
 use zim_crypto::PrivateKey;
 // Emit the same document type the daemons/SDK parse — one definition.
-use zim_did::{Did, DidDocument};
+use zim_did::{Did, DidDocument, KeyReach};
 
 use crate::state::AppState;
 
@@ -39,13 +39,17 @@ async fn did_doc(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The hub's own document: its iroh identity, and its X-Wing key. The
+/// The hub's own document: its iroh identity, dialed directly, and its
+/// X-Wing key. The
 /// hub is never a vault member; the KEM key is what a publisher seals
 /// the out-of-band detached share to when publishing a vault through
 /// the gateway.
 fn hub_document(did: Did, secret: &PrivateKey) -> DidDocument {
-    DidDocument::new(did, [(secret.public(), secret.signed_kem_key())])
-        .expect("the hub signs its own KEM key")
+    DidDocument::new(
+        did,
+        [(secret.public(), secret.signed_kem_key(), KeyReach::Peer)],
+    )
+    .expect("the hub signs its own KEM key")
 }
 
 #[cfg(test)]

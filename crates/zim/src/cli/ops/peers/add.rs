@@ -22,17 +22,14 @@ pub struct Add {
     /// DID URL of the peer (e.g. `did:key:z…`), or a 64-char hex
     /// pubkey (auto-promoted to `did:key:` for convenience).
     pub did: String,
-    /// Optional free-form note attached to the entry.
-    #[arg(long)]
-    pub notes: Option<String>,
-    /// Mark this contact trusted — auto-shared into the vaults you own.
-    /// Off by default: untrusted contacts are shareable but opt-in per
+    /// Mark this peer trusted — auto-shared into the vaults you own.
+    /// Off by default: untrusted peers are shareable but opt-in per
     /// vault.
     #[arg(long)]
     pub trust: bool,
     /// The peer's signed KEM key (the `kem_key` its
     /// `/_status/identity` reports), if you were given one. Without it
-    /// the daemon asks the peer directly.
+    /// the daemon pings the peer for it, so the peer must be online.
     // The key is base64url, which can begin with `-`.
     #[arg(long, allow_hyphen_values = true)]
     pub kem_key: Option<String>,
@@ -42,8 +39,6 @@ pub struct Add {
 pub struct AddOutput {
     pub nick: String,
     pub did: String,
-    /// Whether the peer's KEM key is cached (shareable while offline).
-    pub kem_key_known: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -76,14 +71,12 @@ impl Op for Add {
                 nick: self.nick.clone(),
                 did,
                 trusted: self.trust,
-                notes: self.notes.clone(),
                 kem_key,
             })
             .await?;
         Ok(AddOutput {
             nick: r.nick,
             did: r.did,
-            kem_key_known: r.kem_key_known,
         })
     }
 }
@@ -95,16 +88,6 @@ impl fmt::Display for AddOutput {
             "{} → {}",
             ui::success("added", &self.nick),
             ui::dim(&self.did)
-        )?;
-        if !self.kem_key_known && self.did.starts_with("did:key:") {
-            write!(
-                f,
-                "\n  {}",
-                ui::dim(
-                    "peer unreachable, so its KEM key is not stored yet — run this again when it is online before sharing a vault with it"
-                )
-            )?;
-        }
-        Ok(())
+        )
     }
 }

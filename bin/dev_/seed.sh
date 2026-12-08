@@ -87,16 +87,18 @@ cmd_seed() {
         seed_cli "$n" init >/dev/null 2>&1 || true
     done
 
+    # Direct NodeAddr exchange: local dials skip DHT discovery entirely.
+    # First, because adding a peer pings it for its KEM key.
+    introduce_all "${nodes[@]}"
+
     # Cross-add address books so shares are accepted + peers dialable.
     for a in "${nodes[@]}"; do
         for b in "${nodes[@]}"; do
             [[ "$a" == "$b" ]] && continue
-            seed_cli "$a" peers add "$b" "$(node_id "$b")" >/dev/null 2>&1 || true
+            seed_cli "$a" peers add "$b" "$(node_id "$b")" >/dev/null \
+                || echo -e "  ${YELLOW}$a${NC} could not add $b (is it up?)"
         done
     done
-
-    # Direct NodeAddr exchange: local dials skip DHT discovery entirely.
-    introduce_all "${nodes[@]}"
 
     # Data + FUSE checks are declarative — see fixtures.toml.
     fixtures_apply || return 1

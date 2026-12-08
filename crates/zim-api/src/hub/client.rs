@@ -12,7 +12,7 @@ use zim_core::fs::Share;
 use zim_core::vault::VaultId;
 use zim_did::{Did, DidResolver};
 
-use super::devices::{Device, DevicesRequest};
+use super::devices::{DevicesRequest, DevicesResponse};
 use super::did_doc::{DidDoc, DidDocRequest};
 use super::jwt;
 use super::mirror::{gateway_url, PublicationRequest, PublishRequest, UnpublishRequest};
@@ -46,9 +46,9 @@ impl HubClient {
         self.self_pubkey
     }
 
-    /// `GET /api/v0/devices` — the account's device roster.
-    pub async fn devices(&self) -> Result<Vec<Device>, ApiError> {
-        Ok(self.client.call(DevicesRequest).await?.devices)
+    /// `GET /api/v0/devices` — the account and its device roster.
+    pub async fn roster(&self) -> Result<DevicesResponse, ApiError> {
+        self.client.call(DevicesRequest).await
     }
 
     /// `GET /api/v0/vaults/{id}/mirror` — whether this account publishes

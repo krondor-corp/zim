@@ -37,10 +37,17 @@ pub enum ResolveError {
     InvalidDocument(String),
     #[error("unsupported method `{0}` for resolution")]
     UnsupportedMethod(String),
-    /// A `did:key` names an identity key and nothing else, so there is
-    /// no key agreement key to seal a share to.
-    #[error("{0} carries no key agreement key")]
-    NoKeyAgreement(String),
+    /// The account was resolved before and the one key it lists as
+    /// reached through a relay was pinned then. That key never
+    /// rotates, so a different one now means the document is not the
+    /// account's. Nothing is stored and nothing is sealed; the only
+    /// way past is to remove the account's keys and add it again.
+    #[error(
+        "the relayed key of {0} changed since it was first resolved. That key never \
+         rotates, so this document is refused. If the account really was rebuilt, \
+         remove it from your peers and add it again"
+    )]
+    WebKeyChanged(String),
 }
 
 // Two spellings of one trait: native futures are `Send` (the daemon
@@ -270,12 +277,15 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_reaches_web_seals_each_device_dials_host() {
-        let signed = |key: &zim_crypto::PrivateKey| (key.public(), key.signed_kem_key());
+        let signed =
+            |key: &zim_crypto::PrivateKey, reach| (key.public(), key.signed_kem_key(), reach);
 
         let host = zim_crypto::PrivateKey::generate();
         let dev1 = zim_crypto::PrivateKey::generate();
         let dev2 = zim_crypto::PrivateKey::generate();
-        let (host_key, dev1, dev2) = (host.public(), signed(&dev1), signed(&dev2));
+        let host_key = host.public();
+        let relay = crate::KeyReach::Relay { peer: host_key };
+        let (dev1, dev2) = (signed(&dev1, relay), signed(&dev2, crate::KeyReach::Peer));
         let (dev1_key, dev2_key) = (dev1.0, dev2.0);
 
         let mut docs = HashMap::new();
@@ -283,7 +293,7 @@ mod tests {
             "did:web:hub.example.com".to_string(),
             DidDocument::new(
                 Did::parse("did:web:hub.example.com").unwrap(),
-                [signed(&host)],
+                [signed(&host, crate::KeyReach::Peer)],
             )
             .unwrap(),
         );

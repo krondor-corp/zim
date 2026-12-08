@@ -32,13 +32,17 @@ mod did;
 mod did_key;
 mod did_url;
 mod document;
+mod reach;
 mod resolver;
+mod web_did;
 
 pub use did::{Did, DidError, DidMethod};
 pub use did_key::{did_key_decode, did_key_encode};
 pub use did_url::{DidUrl, DidUrlError};
 pub use document::{DidDocument, DocumentError, DocumentKey};
+pub use reach::KeyReach;
 pub use resolver::{
     did_web_url, resolve_members, resolve_pubkey, resolve_reaches, DidResolver, Reach,
     ResolveError, ResolvedMember, ResolvedMembers, StaticResolver,
 };
+pub use web_did::{WebDid, WebDidError};

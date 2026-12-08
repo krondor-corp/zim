@@ -1,10 +1,12 @@
 //! `POST /api/v0/devices/self` — enroll a key the caller proves it holds.
 
+use reqwest::{Client as HttpClient, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
 use zim_crypto::{KemPublicKey, PublicKey, Signature, Signed};
 
 use super::DeviceKind;
 use crate::hub::wire;
+use crate::ApiRequest;
 
 /// The JSON body. The caller first asks the hub for a challenge
 /// (`GET /api/v0/devices/enroll-challenge`), then signs it. **Hub route
@@ -27,4 +29,17 @@ pub struct SelfEnrollBody {
     /// The key's X-Wing public key, signed by `pubkey`. Vault shares
     /// for this device are sealed to it.
     pub kem_key: Signed<KemPublicKey>,
+}
+
+/// Replies `201` (or `200` when the key was already this user's) with
+/// no body. **Hub route to mirror:** `POST /api/v0/devices/self`
+/// (RequireUser).
+pub struct SelfEnrollRequest(pub SelfEnrollBody);
+
+impl ApiRequest for SelfEnrollRequest {
+    type Response = ();
+    fn build_request(self, base: &Url, http: &HttpClient) -> RequestBuilder {
+        http.post(base.join("/api/v0/devices/self").expect("static path"))
+            .json(&self.0)
+    }
 }

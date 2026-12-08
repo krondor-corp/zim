@@ -1,10 +1,12 @@
 //! `/api/v0/devices/*` — the account's enrolled keys (web + daemons).
 
+pub mod challenge;
 pub mod enroll;
 pub mod list;
 pub mod remove;
 
-pub use enroll::SelfEnrollBody;
+pub use challenge::{EnrollChallenge, EnrollChallengeRequest};
+pub use enroll::{SelfEnrollBody, SelfEnrollRequest};
 pub use list::DevicesRequest;
 pub use list::DevicesResponse;
 pub use remove::RemoveDeviceRequest;

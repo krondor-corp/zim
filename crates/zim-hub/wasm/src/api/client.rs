@@ -1,19 +1,24 @@
-//! [`HubClient`] — the JS-facing SDK over the request layer — and
-//! [`LocalKey`].
+//! [`HubClient`] — the JS-facing SDK over the cookie-authed routes —
+//! and [`LocalKey`].
 
-use base64::engine::general_purpose::STANDARD as B64;
-use base64::Engine;
-use reqwest::Client;
-use url::Url;
 use wasm_bindgen::prelude::*;
+use zim_api::hub::{
+    EnrollChallengeRequest, GetEscrowRequest, Kdf, ListEscrowRequest, PutEscrowBody,
+    PutEscrowRequest, SelfEnrollRequest,
+};
+use zim_api::Client;
+use zim_did::DidUrl;
 
-use super::escrow::{GetEnrollChallenge, GetEscrow, GetEscrowList, PutEscrow, SelfEnroll};
-use super::{call, KDF_LABEL};
-
+/// Escrow and device enrollment, as the signed-in browser session.
+/// The requests are `zim_api`'s own; the session cookie rides along
+/// because `fetch` sends it to the page's own origin.
 #[wasm_bindgen]
 pub struct HubClient {
-    base: Url,
     client: Client,
+}
+
+fn js_err(e: impl std::fmt::Display) -> JsError {
+    JsError::new(&e.to_string())
 }
 
 #[wasm_bindgen]
@@ -24,8 +29,7 @@ impl HubClient {
             .parse()
             .map_err(|e| JsError::new(&format!("invalid hub url: {e}")))?;
         Ok(Self {
-            base,
-            client: Client::new(),
+            client: Client::new(&base).map_err(js_err)?,
         })
     }
 
@@ -34,11 +38,17 @@ impl HubClient {
     /// ChaCha20-Poly1305), escrows the wrapped blob, then proves possession
     /// against a fresh challenge. Returns the bits JS persists locally (the
     /// unlocked seed for the tab cache + the encrypted blob for IndexedDB).
+    ///
+    /// `did` is the key's DID URL: `did:web:<host>:u:<user>#<device>`.
     pub async fn enroll_browser_device(
         &self,
-        did_fragment: String,
+        did: String,
         passphrase: String,
     ) -> Result<LocalKey, JsError> {
+        let did: DidUrl = did
+            .parse()
+            .map_err(|e| JsError::new(&format!("invalid key DID `{did}`: {e}")))?;
+
         // 1. Fresh key into the session.
         crate::generate_key();
 
@@ -48,37 +58,32 @@ impl HubClient {
         let wrapped = blob.encrypted_blob();
 
         // 3. Escrow the wrapped blob (cookie-authed — key isn't a peer yet).
-        call(
-            &self.base,
-            &self.client,
-            PutEscrow {
-                did: did_fragment.clone(),
-                salt: B64.encode(&salt),
-                kdf: KDF_LABEL.to_string(),
-                wrapped_secret: B64.encode(&wrapped),
-                created_at: String::new(),
-            },
-        )
-        .await
-        .map_err(|e| JsError::new(&e))?;
+        self.client
+            .call(PutEscrowRequest(PutEscrowBody {
+                did: did.clone(),
+                salt: salt.clone(),
+                kdf: Kdf::Argon2idChaCha20Poly1305,
+                wrapped_secret: wrapped.clone(),
+            }))
+            .await
+            .map_err(js_err)?;
 
         // 4. Possession proof: challenge → sign `challenge || pubkey`.
-        let challenge = call(&self.base, &self.client, GetEnrollChallenge)
+        let challenge = self
+            .client
+            .call(EnrollChallengeRequest)
             .await
-            .map_err(|e| JsError::new(&e))?
+            .map_err(js_err)?
             .challenge;
 
         // 5. Enroll.
-        call(
-            &self.base,
-            &self.client,
-            SelfEnroll(crate::session_web_enrollment(challenge)?),
-        )
-        .await
-        .map_err(|e| JsError::new(&e))?;
+        self.client
+            .call(SelfEnrollRequest(crate::session_web_enrollment(challenge)?))
+            .await
+            .map_err(js_err)?;
 
         Ok(LocalKey {
-            did: did_fragment,
+            did: did.to_string(),
             seed_hex: crate::session_seed_hex()?,
             salt,
             wrapped,
@@ -90,33 +95,36 @@ impl HubClient {
     /// and hand back the bits to persist locally. Mirrors enrollment's
     /// return so the caller caches the same way.
     pub async fn unlock_from_escrow(&self, passphrase: String) -> Result<LocalKey, JsError> {
-        let did = call(&self.base, &self.client, GetEscrowList)
+        let did = self
+            .client
+            .call(ListEscrowRequest)
             .await
-            .map_err(|e| JsError::new(&e))?
+            .map_err(js_err)?
             .into_iter()
             .next()
             .map(|item| item.did)
             .ok_or_else(|| JsError::new("no escrowed key for this account"))?;
 
-        let blob = call(&self.base, &self.client, GetEscrow { did: did.clone() })
+        let blob = self
+            .client
+            .call(GetEscrowRequest { did: did.clone() })
             .await
-            .map_err(|e| JsError::new(&e))?;
-        let salt = B64
-            .decode(&blob.salt)
-            .map_err(|e| JsError::new(&format!("bad salt: {e}")))?;
-        let wrapped = B64
-            .decode(&blob.wrapped_secret)
-            .map_err(|e| JsError::new(&format!("bad wrapped_secret: {e}")))?;
+            .map_err(js_err)?;
 
         // Loads the recovered secret into SESSION_KEY (or errors on a bad
-        // passphrase / corrupt blob).
-        crate::unlock_key_blob(&wrapped, &salt, &passphrase)?;
+        // passphrase / corrupt blob). One wrap scheme exists; a second
+        // `Kdf` variant makes this match stop compiling.
+        match blob.kdf {
+            Kdf::Argon2idChaCha20Poly1305 => {
+                crate::unlock_key_blob(&blob.wrapped_secret, &blob.salt, &passphrase)?
+            }
+        }
 
         Ok(LocalKey {
-            did,
+            did: did.to_string(),
             seed_hex: crate::session_seed_hex()?,
-            salt,
-            wrapped,
+            salt: blob.salt,
+            wrapped: blob.wrapped_secret,
         })
     }
 }

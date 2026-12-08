@@ -20,7 +20,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use serde::Serialize;
 
 use crate::database::models::{EnrollChallenge, PeerKind, UserPeer, UserPeerListItem};
 use crate::http::api::body::{ApiJson, KeyPath};
@@ -38,9 +37,8 @@ pub fn router(state: AppState) -> Router<AppState> {
 
 // Wire types are shared: `zim_api::hub::{Device, DevicesResponse}`. This
 // route mirrors `zim_api::hub::DevicesRequest` (`GET /api/v0/devices`).
-use zim_api::hub::{Device, DevicesResponse, SelfEnrollBody};
+use zim_api::hub::{Device, DevicesResponse, EnrollChallenge as ChallengeReply, SelfEnrollBody};
 use zim_crypto::PublicKey;
-use zim_did::{KeyReach, WebDid};
 use zim_did::{KeyReach, WebDid};
 
 /// A stored peer as its wire row. A row whose kind or timestamp doesn't
@@ -105,24 +103,22 @@ async fn remove(
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct ChallengeResponse {
-    /// 64-char lowercase hex. Sign `bytes_of(challenge) || bytes_of(pubkey)`
-    /// with the device's ed25519 private key.
-    pub challenge: String,
-    pub expires_at: String,
-}
-
 async fn enroll_challenge(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
 ) -> Response {
     match EnrollChallenge::create(user.id(), &state.db).await {
-        Ok(c) => Json(ChallengeResponse {
-            challenge: c.challenge_hex().to_string(),
-            expires_at: c.expires_at().to_string(),
-        })
-        .into_response(),
+        Ok(c) => match chrono::DateTime::parse_from_rfc3339(c.expires_at()) {
+            Ok(expires_at) => Json(ChallengeReply {
+                challenge: c.challenge_hex().to_string(),
+                expires_at: expires_at.with_timezone(&chrono::Utc),
+            })
+            .into_response(),
+            Err(e) => {
+                tracing::error!("enroll challenge expiry `{}`: {e}", c.expires_at());
+                (StatusCode::INTERNAL_SERVER_ERROR, "issue challenge").into_response()
+            }
+        },
         Err(e) => {
             tracing::error!("issue enroll challenge: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "issue challenge").into_response()

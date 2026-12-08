@@ -25,11 +25,11 @@ CREATE TABLE device_code_grants (
     -- ambiguous characters). Human-typable; the daemon prints it.
     code            TEXT PRIMARY KEY NOT NULL,
 
-    -- 64-char lowercase hex. The daemon commits to its pubkey at
-    -- start-time so the approve page can render it for the user
-    -- and the poll-time signature has a fixed target to verify
-    -- against.
-    pubkey          TEXT NOT NULL,
+    -- The daemon's Ed25519 public key, 32 raw bytes. The daemon
+    -- commits to it at start-time so the approve page can render it
+    -- for the user and the poll-time signature has a fixed target to
+    -- verify against.
+    pubkey          BLOB NOT NULL,
 
     -- Daemon-supplied label. Surfaced on the approve page so the
     -- user sees "Approve <label>?" rather than just a pubkey.

@@ -11,8 +11,8 @@
 --              At most one per user (partial unique index below).
 --   'daemon' — a `zim` daemon's identity key. Many per user.
 CREATE TABLE user_peers (
-    -- 64-char lowercase hex Ed25519 public key.
-    peer_pubkey     TEXT PRIMARY KEY NOT NULL,
+    -- Ed25519 public key, 32 raw bytes.
+    peer_pubkey     BLOB PRIMARY KEY NOT NULL,
     user_id         TEXT NOT NULL,
     -- A daemon's name on the devices page. NULL for the web key.
     label           TEXT,

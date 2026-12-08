@@ -45,6 +45,9 @@ so it is distributed, always signed by the identity key it belongs to:
 
 ### The peer book holds keys
 
+The specification, with its diagrams and numbered rules, is
+[architecture/identity/resolution](../architecture/identity/resolution.md).
+
 A daemon's peer book has one record per **key**, not per DID. Each record is
 the key's identity and key agreement key (verified together, written together),
 plus:

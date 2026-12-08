@@ -53,7 +53,7 @@ zim vault shares rm notes <did-or-nickname>     # revoke access
 ```
 
 Once shared, the vault syncs to the recipient automatically over the
-peer-to-peer transport (relayed through a hub when one of you is
+peer-to-peer transport (by way of a hub when one of you is
 offline). To pull from a specific peer on demand:
 
 ```bash

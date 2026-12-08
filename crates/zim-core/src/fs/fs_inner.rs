@@ -20,7 +20,7 @@ use super::pins::Pins;
 /// pending [`OpsLog`], the pin set, and the local peer's public key.
 ///
 /// As of the Vault-split refactor this is tree-only state. The manifest
-/// (id, name, height, shares, relays, signature, …), the manifest link,
+/// (id, height, roster, signature, …), the manifest link,
 /// and the local peer's *private* key all live one level up on
 /// [`Vault`](crate::vault::Vault). The Vault projects its manifest's
 /// root link into an Fs via [`Fs::load_tree`] / [`Fs::init_tree`] and

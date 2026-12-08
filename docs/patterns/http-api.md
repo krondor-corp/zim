@@ -496,7 +496,7 @@ allow-forms allow-popups allow-downloads` and `X-Content-Type-Options:
 nosniff`: published pages run in an opaque origin with no access to the
 hub's session cookie, API, or stored browser keys.
 
-### POST /api/v0/buckets/:bucket_id/append (Relay)
+### POST /api/v0/buckets/:bucket_id/append (Hub)
 
 Accepts a pre-signed manifest update from a browser session. Used by the WASM client after the user signs a change with their web-key.
 

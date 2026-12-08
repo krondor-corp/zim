@@ -1,4 +1,4 @@
-//! Relay-pull smoke test.
+//! Hub mirror-pull smoke test.
 //!
 //! Locks in the hub's load-bearing flow: a peer that is listed in a
 //! vault's roster as a *sync* peer (no share, no vault secret) can
@@ -92,7 +92,7 @@ async fn the_hub_mirrors_alices_chain_without_being_able_to_read_it() {
         "hub shouldn't know about this vault before pulling"
     );
 
-    // ── Trigger the pull. The relay branch in `pull_from_peer`
+    // ── Trigger the pull. The mirror branch in `pull_from_peer`
     // finds that no share opens for the hub and delegates to
     // `zim_peer::relay_pull::apply_chain_log_only`. ──
     hub.coord()

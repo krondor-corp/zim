@@ -1,9 +1,9 @@
-//! Fetching a peer's X-Wing public key over the sync wire.
+//! Learning a peer's X-Wing public key from its pong.
 //!
 //! A `did:key` contact names only an Ed25519 identity; the KEM key a
-//! vault share is sealed to cannot be derived from it. The sharer asks
-//! the peer (`KemKey` request) and accepts the answer only if the
-//! identity it dialed signed it.
+//! vault share is sealed to cannot be derived from it. The sharer pings
+//! the peer and accepts the key in the pong only if the identity it
+//! dialed signed it.
 
 use zim_crypto::PrivateKey;
 use zim_did::Did;
@@ -20,7 +20,7 @@ async fn make_peer() -> Peer<MemoryVaultLog> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn alice_fetches_bobs_kem_key_over_the_wire_and_caches_it() {
+async fn alice_pings_bob_and_caches_the_kem_key_in_his_pong() {
     let alice = make_peer().await;
     let bob = make_peer().await;
     alice.introduce(bob.node_addr()).unwrap();
@@ -34,10 +34,15 @@ async fn alice_fetches_bobs_kem_key_over_the_wire_and_caches_it() {
         .unwrap();
     assert_eq!(contacts.get("bob").await.unwrap().unwrap().kem_pk, None);
 
-    // She asks his daemon for the KEM key; it comes back signed by the
+    // She pings his daemon. The pong carries his KEM key, signed by the
     // identity she dialed, so it verifies.
-    let kem_pk = alice.coord().fetch_kem_key(bob.id()).await.unwrap();
+    let (pong, kem_pk) = alice.coord().ping(bob.id()).await.unwrap();
     assert_eq!(kem_pk, bob.secret().kem().public());
+    assert!(pong.kem_key.verify(&bob.id()).is_ok());
+
+    // It is Bob's and nobody else's: Mallory cannot pass it off as hers.
+    let mallory = PrivateKey::generate().public();
+    assert!(pong.kem_key.verify(&mallory).is_err());
 
     // Cached: next time she can share with Bob while he is offline.
     contacts.set_kem_pk(&bob_did, &kem_pk).await.unwrap();
@@ -48,7 +53,7 @@ async fn alice_fetches_bobs_kem_key_over_the_wire_and_caches_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn each_peer_answers_with_its_own_key() {
+async fn each_peer_pongs_with_its_own_key() {
     let alice = make_peer().await;
     let bob = make_peer().await;
     let carol = make_peer().await;

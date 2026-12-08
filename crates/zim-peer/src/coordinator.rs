@@ -39,8 +39,8 @@ use crate::accept::{AcceptPolicy, IncomingSync};
 use crate::chain;
 use crate::effect::Effect;
 use crate::messages::{
-    Ack, AncestorReply, AncestorRequest, HeadAdvanced, HeadReply, HeadRequest, KemKeyReply,
-    KemKeyRequest, PingRequest, PongReply, ProbeReply, ProbeRequest,
+    Ack, AncestorReply, AncestorRequest, HeadAdvanced, HeadReply, HeadRequest, PingRequest,
+    PongReply, ProbeReply, ProbeRequest,
 };
 use crate::wire_protocol::PeerSender;
 use crate::Vault;
@@ -358,30 +358,30 @@ where
         Ack
     }
 
-    /// Reply to `Ping`. Renders identity from our own keypair and
-    /// uptime from the start instant; no log / vault access.
+    /// Reply to `Ping`: our X-Wing public key, signed by our identity,
+    /// plus version and uptime. Public material — anyone who can dial
+    /// us may ask. No log / vault access.
     pub async fn handle_ping(&self, _sender: PublicKey, _req: PingRequest) -> PongReply {
         PongReply {
-            peer_id: self.secret.public().to_hex(),
+            kem_key: self.secret.signed_kem_key(),
             version: self.info.version.clone(),
             uptime_secs: self.info.started_at.elapsed().as_secs(),
         }
     }
 
-    /// Reply to `KemKey`: our X-Wing public key, signed by our identity.
-    /// Public material — anyone who can dial us may ask.
-    pub async fn handle_kem_key(&self, _sender: PublicKey, _req: KemKeyRequest) -> KemKeyReply {
-        KemKeyReply {
-            key: self.secret.signed_kem_key(),
-        }
+    /// Ping `peer` and check that the KEM key in its pong was signed by
+    /// the identity we dialed. A pong that fails that is not a pong.
+    pub async fn ping(&self, peer: PublicKey) -> anyhow::Result<(PongReply, KemPublicKey)> {
+        let pong = self.peer_sender.send_ping(peer, PingRequest).await?;
+        let kem_pk = pong.kem_key.verify(&peer)?.clone();
+        Ok((pong, kem_pk))
     }
 
-    /// Ask `peer` for its X-Wing public key and check that the identity
-    /// we dialed signed it. The result is safe to seal a share to (and
-    /// to cache — see [`PeerStore::set_kem_pk`](crate::PeerStore::set_kem_pk)).
+    /// `peer`'s X-Wing public key, from a verified [`ping`](Self::ping).
+    /// The result is safe to seal a share to (and to cache — see
+    /// [`PeerStore::set_kem_pk`](crate::PeerStore::set_kem_pk)).
     pub async fn fetch_kem_key(&self, peer: PublicKey) -> anyhow::Result<KemPublicKey> {
-        let reply = self.peer_sender.send_kem_key(peer, KemKeyRequest).await?;
-        Ok(reply.key.verify(&peer)?.clone())
+        Ok(self.ping(peer).await?.1)
     }
 
     pub async fn handle_ancestor(&self, _sender: PublicKey, req: AncestorRequest) -> AncestorReply {
@@ -1105,7 +1105,6 @@ pub enum SentMessage {
     Ancestor(PublicKey, AncestorRequest),
     HeadAdvanced(PublicKey, HeadAdvanced),
     Ping(PublicKey, PingRequest),
-    KemKey(PublicKey, KemKeyRequest),
 }
 
 #[async_trait::async_trait]
@@ -1164,22 +1163,8 @@ impl PeerSender for MemoryPeerSender {
             .write()
             .await
             .push(SentMessage::Ping(peer_id, req));
-        Ok(PongReply {
-            peer_id: peer_id.to_hex(),
-            version: "memory-sender".into(),
-            uptime_secs: 0,
-        })
-    }
-    async fn send_kem_key(
-        &self,
-        peer_id: PublicKey,
-        req: KemKeyRequest,
-    ) -> anyhow::Result<KemKeyReply> {
-        self.sent
-            .write()
-            .await
-            .push(SentMessage::KemKey(peer_id, req));
-        // The recorder holds no peer's secret, so it cannot sign for one.
+        // The recorder holds no peer's secret, so it cannot sign the
+        // KEM key a pong carries.
         Err(anyhow::anyhow!("memory sender holds no peer keys"))
     }
 }

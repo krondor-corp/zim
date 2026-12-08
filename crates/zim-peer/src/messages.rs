@@ -105,41 +105,26 @@ impl AncestorReply {
 
 // ─── Ping ───────────────────────────────────────────────────────────
 
-/// "Are you there? Tell me about yourself." Cheap connectivity probe;
-/// the reply carries identity + version + uptime so the caller can
-/// render `peers ping <nick>` output without round-tripping anything
-/// else.
+/// "Are you there? Tell me about yourself." Cheap connectivity probe,
+/// and how a peer known only by its Ed25519 identity (a `did:key`
+/// contact) hands over the X-Wing key shares are sealed to: that key
+/// cannot be derived from the identity, so the pong carries it, signed.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PingRequest;
 
-/// Reply payload for [`PingRequest`]. `version` is whatever string
-/// the responder chose to advertise — typically `BuildInfo::version`.
+/// Reply payload for [`PingRequest`]. There is no identity field: the
+/// connection is authenticated, so the responder is whoever was dialed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PongReply {
-    /// Hex of the responder's pubkey — lets the caller sanity-check
-    /// against the address-book entry they thought they were dialing.
-    pub peer_id: String,
+    /// The responder's KEM public key signed by its identity key. The
+    /// asker verifies it against the identity it dialed — never trusts
+    /// it as-is. That signature is classical (Ed25519): forging it is
+    /// an active attack at share time, not harvest-now-decrypt-later.
+    pub kem_key: Signed<KemPublicKey>,
+    /// Whatever string the responder chose to advertise — typically
+    /// `BuildInfo::version`.
     pub version: String,
     pub uptime_secs: u64,
-}
-
-// ─── KEM key ────────────────────────────────────────────────────────
-
-/// "What is your X-Wing public key?" Asked before sealing a vault share
-/// to a peer known only by its Ed25519 identity (a `did:key` contact):
-/// the KEM key cannot be derived from that identity, so the peer hands
-/// it over, signed.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct KemKeyRequest;
-
-/// Reply to [`KemKeyRequest`]: the responder's KEM public key signed by
-/// its identity key. The asker verifies it against the identity it
-/// dialed — never trusts it as-is. That signature is classical
-/// (Ed25519): forging it is an active attack at share time, not
-/// harvest-now-decrypt-later.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KemKeyReply {
-    pub key: Signed<KemPublicKey>,
 }
 
 // ─── Head advanced (push) ───────────────────────────────────────────

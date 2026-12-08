@@ -71,7 +71,7 @@ Where a sharer finds a recipient's key:
 | Recipient | Source |
 | --- | --- |
 | Account (`did:web`) | `keyAgreement` in the DID document. `zim_did::resolve_reaches` returns each device as `Reach { client, kem, .. }`; `kem` is `None` when the device has no entry it signed. |
-| Daemon (`did:key`) | The contacts `kem_pk` column. It is filled by `zim peers add` (from `--kem-key`, else by asking the peer with the `KemKey` wire request) and by `zim hub peers sync` (from the device roster). `SyncCoordinator::fetch_kem_key` does the ask-and-verify. |
+| Daemon (`did:key`) | The contacts `kem_pk` column. It is filled by `zim peers add` (from `--kem-key`, else from the peer's pong to a `Ping`) and by `zim hub peers sync` (from the device roster). `SyncCoordinator::fetch_kem_key` does the ask-and-verify. |
 | The hub itself (publishing only; the hub is never a vault member) | `keyAgreement` in `/.well-known/did.json`. |
 
 The hub stores the signed key in `user_peers.kem_key` as a BLOB of its raw

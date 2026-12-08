@@ -35,6 +35,10 @@ so it is distributed, always signed by the identity key it belongs to:
   key agreement key. Every listed device must have one that it signed. A
   document that lists a device without it, or with an entry that does not
   verify, is rejected as a whole; no device of that account is shared with.
+  The same goes for an entry no listed device signed, an entry named under a
+  DID other than the document's own, a document with no
+  devices, and a document carrying fields zim does not define: zim reads only
+  documents a zim hub wrote.
 
 A bare `did:key` names an identity key and nothing else, so it is not
 something a vault can be shared to on its own. A daemon is shared with as a

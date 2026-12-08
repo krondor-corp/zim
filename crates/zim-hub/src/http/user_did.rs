@@ -23,9 +23,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use uuid::Uuid;
-use zim_crypto::PublicKey;
 // Emit the same document type the daemons/SDK parse — one definition.
-use zim_did::{DidDocument, KeyAgreement, VerificationMethod};
+use zim_did::{Did, DidDocument};
 
 use crate::database::models::UserPeer;
 use crate::state::AppState;
@@ -34,16 +33,6 @@ pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/:user_id/did.json", get(did_doc))
         .with_state(state)
-}
-
-/// `did:key:z6Mk…` multibase tail for an ed25519 pubkey — rebuilt through
-/// `zim_did` so the encoding stays in lockstep with the rest of the workspace.
-fn key_multibase(pk: &PublicKey) -> String {
-    let key_did = zim_did::Did::from_key(pk).to_string();
-    key_did
-        .strip_prefix("did:key:")
-        .unwrap_or(&key_did)
-        .to_string()
 }
 
 async fn did_doc(State(state): State<AppState>, Path(user_id): Path<String>) -> Response {
@@ -66,34 +55,29 @@ async fn did_doc(State(state): State<AppState>, Path(user_id): Path<String>) -> 
     }
 
     // did:web:<host>:u:<user_id>. `state.did` is `did:web:<host>`.
-    let user_did = format!("{}:u:{}", state.did, uuid);
+    let user_did = match Did::parse(&format!("{}:u:{}", state.did, uuid)) {
+        Ok(did) => did,
+        Err(e) => {
+            tracing::error!("user did for {uuid}: {e}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "invalid hub identity").into_response();
+        }
+    };
 
-    let verification_method: Vec<VerificationMethod> = peers
+    // Each device with the KEM key it enrolled. Enrollment checked the
+    // signature; a row that fails it now is not served as a keyless
+    // device, it fails the document.
+    let keys = peers
         .iter()
-        .enumerate()
-        .filter_map(|(i, p)| {
-            let pk = p.peer_pubkey()?;
-            Some(VerificationMethod {
-                // `#key-N` is just a per-entry label (nothing references it).
-                id: format!("{user_did}#key-{i}"),
-                public_key_multibase: key_multibase(&pk),
-            })
-        })
-        .collect();
-
-    let key_agreement: Vec<KeyAgreement> = peers
-        .iter()
-        .enumerate()
-        .map(|(i, p)| KeyAgreement {
-            id: format!("{user_did}#kem-{i}"),
-            signed_kem_key: p.kem_key().clone(),
-        })
-        .collect();
-
-    Json(DidDocument {
-        id: user_did,
-        verification_method,
-        key_agreement,
-    })
-    .into_response()
+        .filter_map(|p| Some((p.peer_pubkey()?, p.kem_key().clone())));
+    match DidDocument::new(user_did, keys) {
+        Ok(doc) => Json(doc).into_response(),
+        Err(e) => {
+            tracing::error!("user did doc for {uuid}: {e}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "invalid identity document",
+            )
+                .into_response()
+        }
+    }
 }

@@ -31,19 +31,7 @@ pub(crate) async fn resolve_user_keys(base: &Url, user_id: &str) -> Result<Vec<P
         .resolve(&did)
         .await
         .map_err(|e| e.to_string())?;
-    let total = doc.verification_method.len();
-    let keys: Vec<PublicKey> = doc
-        .verification_method
-        .into_iter()
-        .filter_map(|vm| vm.pubkey().ok())
-        .collect();
-    web_sys::console::log_1(
-        &format!(
-            "resolve_user_keys: did.json had {total} verification method(s), {} decoded ok",
-            keys.len()
-        )
-        .into(),
-    );
+    let keys: Vec<PublicKey> = doc.keys().iter().map(|k| k.sign_id()).collect();
     Ok(keys)
 }
 

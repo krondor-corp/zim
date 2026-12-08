@@ -43,27 +43,13 @@ mod tests {
 
     #[tokio::test]
     async fn returns_the_stored_document() {
-        // A spec-shaped doc (controller/type/purpose extras) — parses
-        // fine, extras ignored.
-        let doc: DidDocument = serde_json::from_str(
-            r##"{
-                "id": "did:web:hub.example.com",
-                "verificationMethod": [{
-                    "id": "#peer",
-                    "controller": "did:web:hub.example.com",
-                    "type": "Ed25519VerificationKey2020",
-                    "publicKeyMultibase": "z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
-                    "purpose": "peer"
-                }]
-            }"##,
-        )
-        .unwrap();
-        let mut docs = HashMap::new();
-        docs.insert("did:web:hub.example.com".into(), doc);
-        let r = StaticResolver::new(docs);
+        let hub = zim_crypto::PrivateKey::generate();
         let did = Did::parse("did:web:hub.example.com").unwrap();
-        let got = r.resolve(&did).await.unwrap();
-        assert_eq!(got.verification_method.len(), 1);
+        let doc = DidDocument::new(did.clone(), [(hub.public(), hub.signed_kem_key())]).unwrap();
+        let mut docs = HashMap::new();
+        docs.insert("did:web:hub.example.com".into(), doc.clone());
+        let r = StaticResolver::new(docs);
+        assert_eq!(r.resolve(&did).await.unwrap(), doc);
     }
 
     #[tokio::test]

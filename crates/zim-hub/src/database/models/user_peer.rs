@@ -2,7 +2,7 @@ use serde::Serialize;
 use uuid::Uuid;
 use zim_crypto::{KemPublicKey, PublicKey, Signed};
 
-use crate::database::types::{DbSigned, DbUuid};
+use crate::database::types::{DbPublicKey, DbSigned, DbUuid};
 use crate::database::Database;
 
 /// Device-class tag. Stored as TEXT in the `user_peers.kind` column.
@@ -60,7 +60,7 @@ impl PeerKind {
 /// shareholder on V's head manifest.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct UserPeer {
-    peer_pubkey: String,
+    peer_pubkey: DbPublicKey,
     user_id: DbUuid,
     /// Human label. `None` for a web key (the account's single master
     /// identity needs no name); daemons set one to tell devices apart.
@@ -78,7 +78,7 @@ pub struct UserPeer {
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct UserPeerListItem {
-    peer_pubkey: String,
+    peer_pubkey: DbPublicKey,
     user_id: DbUuid,
     label: Option<String>,
     kind: String,
@@ -87,11 +87,8 @@ pub struct UserPeerListItem {
 }
 
 impl UserPeerListItem {
-    pub fn peer_pubkey_hex(&self) -> &str {
-        &self.peer_pubkey
-    }
-    pub fn peer_pubkey(&self) -> Option<PublicKey> {
-        PublicKey::from_hex(&self.peer_pubkey).ok()
+    pub fn peer_pubkey(&self) -> PublicKey {
+        self.peer_pubkey.into()
     }
     pub fn user_id(&self) -> Uuid {
         self.user_id.into()
@@ -116,11 +113,8 @@ impl UserPeerListItem {
 }
 
 impl UserPeer {
-    pub fn peer_pubkey_hex(&self) -> &str {
-        &self.peer_pubkey
-    }
-    pub fn peer_pubkey(&self) -> Option<PublicKey> {
-        PublicKey::from_hex(&self.peer_pubkey).ok()
+    pub fn peer_pubkey(&self) -> PublicKey {
+        self.peer_pubkey.into()
     }
     pub fn user_id(&self) -> Uuid {
         self.user_id.into()
@@ -164,7 +158,7 @@ impl UserPeer {
             RETURNING *
             "#,
         )
-        .bind(pubkey.to_hex())
+        .bind(DbPublicKey::from(*pubkey))
         .bind(DbUuid::from(user_id))
         .bind(label)
         .bind(kind.as_str())
@@ -198,7 +192,7 @@ impl UserPeer {
         db: &Database,
     ) -> Result<bool, sqlx::Error> {
         let res = sqlx::query("DELETE FROM user_peers WHERE peer_pubkey = ? AND user_id = ?")
-            .bind(pubkey.to_hex())
+            .bind(DbPublicKey::from(*pubkey))
             .bind(DbUuid::from(user_id))
             .execute(&**db)
             .await?;
@@ -224,7 +218,7 @@ impl UserPeer {
         db: &Database,
     ) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as::<_, UserPeer>("SELECT * FROM user_peers WHERE peer_pubkey = ?")
-            .bind(pubkey.to_hex())
+            .bind(DbPublicKey::from(*pubkey))
             .fetch_optional(&**db)
             .await
     }
@@ -238,7 +232,7 @@ impl UserPeer {
     ) -> Result<bool, sqlx::Error> {
         let row =
             sqlx::query("SELECT 1 FROM user_peers WHERE peer_pubkey = ? AND user_id = ? LIMIT 1")
-                .bind(pubkey.to_hex())
+                .bind(DbPublicKey::from(*pubkey))
                 .bind(DbUuid::from(user_id))
                 .fetch_optional(&**db)
                 .await?;
@@ -294,7 +288,7 @@ mod tests {
         let roster = UserPeer::list_for_user(bob.id(), &db).await.unwrap();
         assert_eq!(roster.len(), 2);
         for row in &roster {
-            let owner = row.peer_pubkey().unwrap();
+            let owner = row.peer_pubkey();
             let signer = if owner == web.public() { &web } else { &laptop };
             assert_eq!(
                 *row.kem_key().verify(&owner).unwrap(),
@@ -303,7 +297,7 @@ mod tests {
         }
         let web_row = roster
             .iter()
-            .find(|r| r.peer_pubkey() == Some(web.public()))
+            .find(|r| r.peer_pubkey() == web.public())
             .unwrap();
         assert!(web_row.kem_key().verify(&laptop.public()).is_err());
     }
@@ -329,7 +323,7 @@ mod tests {
         // Something truncates the stored key.
         sqlx::query("UPDATE user_peers SET kem_key = ? WHERE peer_pubkey = ?")
             .bind(vec![7u8; 12])
-            .bind(laptop.public().to_hex())
+            .bind(laptop.public().to_bytes().to_vec())
             .execute(&*db)
             .await
             .unwrap();

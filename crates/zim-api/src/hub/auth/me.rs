@@ -20,7 +20,6 @@ pub struct Me {
     /// Whether this account has a browser/web key enrolled. The SPA's
     /// web-key gate uses this to choose *create* (onboard) vs *unlock*,
     /// and to ignore a stale tab-cached seed after a hub reset.
-    #[serde(default)]
     pub has_web_key: bool,
 }
 

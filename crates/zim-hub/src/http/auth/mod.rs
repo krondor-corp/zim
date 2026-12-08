@@ -276,13 +276,7 @@ async fn resolve_user_by_jwt(token: &str, state: &AppState) -> Option<User> {
                     return None;
                 }
             };
-            let pk = match peer.peer_pubkey() {
-                Some(pk) => pk,
-                None => {
-                    tracing::error!("user_peers row has invalid pubkey hex");
-                    return None;
-                }
-            };
+            let pk = peer.peer_pubkey();
             if let Err(e) = jwt::verify_with_pubkey(token, &state.auth.host_name, &pk) {
                 tracing::debug!("jwt verify (thumbprint path): {e}");
                 return None;

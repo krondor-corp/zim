@@ -85,7 +85,7 @@ async fn did_doc(State(state): State<AppState>, Path(user_id): Path<String>) -> 
             PeerKind::Web => KeyReach::Relay { peer: hub },
             PeerKind::Daemon => KeyReach::Peer,
         };
-        Some((p.peer_pubkey()?, p.kem_key().clone(), reach))
+        Some((p.peer_pubkey(), p.kem_key().clone(), reach))
     });
     match DidDocument::new(user_did, keys) {
         Ok(doc) => Json(doc).into_response(),

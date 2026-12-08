@@ -165,9 +165,7 @@ async fn announce_to_writers_daemons(
         if device.peer_kind() != Some(PeerKind::Daemon) {
             continue;
         }
-        let Some(peer_id) = device.peer_pubkey() else {
-            continue;
-        };
+        let peer_id = device.peer_pubkey();
         if let Err(e) = state
             .peer
             .coord()

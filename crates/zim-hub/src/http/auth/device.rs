@@ -119,7 +119,7 @@ async fn lookup(code: &str, db: &Database) -> Result<View, sqlx::Error> {
         Some(g) => View::Pending {
             code: g.code().to_string(),
             label: g.label().to_string(),
-            pubkey: g.pubkey_hex().to_string(),
+            pubkey: g.pubkey().to_hex(),
         },
     })
 }
@@ -209,7 +209,7 @@ mod tests {
 
     /// A fresh `zim hub login` from Alice's laptop.
     async fn laptop_login(db: &Database, label: &str) -> DeviceCodeGrant {
-        let pubkey = PrivateKey::generate().public().to_hex();
+        let pubkey = PrivateKey::generate().public();
         DeviceCodeGrant::create(&pubkey, label, db).await.unwrap()
     }
 
@@ -223,7 +223,7 @@ mod tests {
         let html = render(lookup(grant.code(), &db).await.unwrap());
         assert!(html.contains("alices-laptop"));
         assert!(html.contains(grant.code()));
-        assert!(html.contains(grant.pubkey_hex()));
+        assert!(html.contains(&grant.pubkey().to_hex()));
         assert!(html.contains(r#"action="/auth/device/approve""#));
 
         // Approve → the daemon's next poll can enroll.

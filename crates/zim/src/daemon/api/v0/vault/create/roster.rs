@@ -98,11 +98,10 @@ mod tests {
         Device {
             pubkey: key.public(),
             kem_key: key.signed_kem_key(),
-            did: None,
             label: None,
             kind,
             reach,
-            created_at: None,
+            created_at: chrono::Utc::now(),
         }
     }
 

@@ -8,7 +8,7 @@ use zim_core::linked_data::{Hash, Link, LD_CBOR_CODEC};
 use zim_core::vault::VaultId;
 use zim_crypto::{PublicKey, SealedShare};
 
-use crate::database::types::DbUuid;
+use crate::database::types::{DbPublicKey, DbUuid};
 use crate::database::Database;
 
 /// One user's grant on a vault: the root state sealed to the hub's key
@@ -127,7 +127,7 @@ impl VaultMirror {
              WHERE m.vault_id = ? AND p.peer_pubkey = ? LIMIT 1",
         )
         .bind(vault_id.to_string())
-        .bind(device.to_hex())
+        .bind(DbPublicKey::from(*device))
         .fetch_optional(&**db)
         .await?;
         Ok(row.is_some())

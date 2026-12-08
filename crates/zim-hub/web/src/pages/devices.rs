@@ -144,14 +144,11 @@ fn device_row(d: &Device, web_did: &str, on_delete: &Callback<PublicKey>) -> Htm
             "daemon".to_string()
         }
     });
-    let enrolled = d
-        .created_at
-        .map(|t| t.format("%Y-%m-%d").to_string())
-        .unwrap_or_default();
+    let enrolled = d.created_at.format("%Y-%m-%d").to_string();
     let pubkey = d.pubkey;
     // The web key's proper identity is the account `did:web` (reached via the
     // hub) — that's what you share with, not its raw `did:key`. Daemons are
-    // dialed directly, so they show their `did:key` (or hex on an older hub).
+    // dialed directly, so they show their `did:key`.
     let did = if is_web && !web_did.is_empty() {
         web_did.to_string()
     } else {

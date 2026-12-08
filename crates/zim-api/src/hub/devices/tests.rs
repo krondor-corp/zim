@@ -15,7 +15,6 @@ fn alice_sees_her_web_key_as_web_kind() {
     let hub = key().0;
     let wire = json!({
         "pubkey": k.to_hex(), "kem_key": kem,
-        "did": Did::from_key(&k).to_string(),
         "label": null,
         "kind": "web",
         "reach": {"type": "relay", "peer": hub.to_hex()},
@@ -36,9 +35,8 @@ fn alice_sees_her_web_key_as_web_kind() {
 fn bobs_daemon_round_trips_byte_for_byte() {
     let (k, kem) = key();
     let wire = format!(
-        r#"{{"pubkey":"{}","did":"{}","kem_key":"{}","label":"laptop","kind":"daemon","reach":{{"type":"peer"}},"created_at":"2026-01-02T03:04:05Z"}}"#,
+        r#"{{"pubkey":"{}","kem_key":"{}","label":"laptop","kind":"daemon","reach":{{"type":"peer"}},"created_at":"2026-01-02T03:04:05Z"}}"#,
         k.to_hex(),
-        Did::from_key(&k),
         kem
     );
 
@@ -51,28 +49,23 @@ fn bobs_daemon_round_trips_byte_for_byte() {
 }
 
 #[test]
-fn an_older_hub_without_device_dids_still_parses() {
+fn a_device_row_missing_what_the_hub_always_sends_is_rejected() {
     let (k, kem) = key();
-    // Empty did, and the field missing entirely, are both "no did".
-    let empty = json!({"pubkey": k.to_hex(), "kem_key": kem, "did": "", "label": null, "kind": "daemon", "reach": {"type": "peer"}, "created_at": ""});
+    // No enrollment time, an empty one, and no reach.
     let missing = json!({"pubkey": k.to_hex(), "kem_key": kem, "label": null, "kind": "daemon", "reach": {"type": "peer"}});
+    let empty = json!({"pubkey": k.to_hex(), "kem_key": kem, "label": null, "kind": "daemon", "reach": {"type": "peer"}, "created_at": ""});
 
-    let a: Device = serde_json::from_value(empty.clone()).unwrap();
-    let b: Device = serde_json::from_value(missing).unwrap();
+    let unreachable = json!({"pubkey": k.to_hex(), "kem_key": kem, "label": null, "kind": "daemon", "created_at": "2026-01-02T03:04:05Z"});
 
-    assert_eq!(a.did, None);
-    assert_eq!(b.did, None);
-    assert_eq!(a.created_at, None);
-    // The derived did stands in when the hub sent none.
-    assert_eq!(a.did(), Did::from_key(&k));
-    // ...and the wire stays what the old shape emitted.
-    assert_eq!(serde_json::to_value(&a).unwrap(), empty);
+    assert!(serde_json::from_value::<Device>(missing).is_err());
+    assert!(serde_json::from_value::<Device>(empty).is_err());
+    assert!(serde_json::from_value::<Device>(unreachable).is_err());
 }
 
 #[test]
 fn a_device_with_a_bad_pubkey_or_kind_is_rejected() {
-    let bad_key = json!({"pubkey": "nope", "kem_key": key().1, "label": null, "kind": "web", "reach": {"type": "peer"}});
-    let bad_kind = json!({"pubkey": key().0.to_hex(), "kem_key": key().1, "label": null, "kind": "toaster", "reach": {"type": "peer"}});
+    let bad_key = json!({"pubkey": "nope", "kem_key": key().1, "label": null, "kind": "web", "reach": {"type": "peer"}, "created_at": "2026-01-02T03:04:05Z"});
+    let bad_kind = json!({"pubkey": key().0.to_hex(), "kem_key": key().1, "label": null, "kind": "toaster", "reach": {"type": "peer"}, "created_at": "2026-01-02T03:04:05Z"});
 
     assert!(serde_json::from_value::<Device>(bad_key).is_err());
     assert!(serde_json::from_value::<Device>(bad_kind).is_err());
@@ -82,22 +75,13 @@ fn a_device_with_a_bad_pubkey_or_kind_is_rejected() {
 fn an_unlabeled_device_is_nicked_by_its_key() {
     let (k, kem) = key();
     let mut d: Device = serde_json::from_value(
-        json!({"pubkey": k.to_hex(), "kem_key": kem, "label": null, "kind": "daemon", "reach": {"type": "peer"}}),
+        json!({"pubkey": k.to_hex(), "kem_key": kem, "label": null, "kind": "daemon", "reach": {"type": "peer"}, "created_at": "2026-01-02T03:04:05Z"}),
     )
     .unwrap();
     assert_eq!(d.nick(), format!("hub-{}", &k.to_hex()[..8]));
 
     d.label = Some("  desk  ".into());
     assert_eq!(d.nick(), "desk");
-}
-
-#[test]
-fn a_device_without_a_reach_is_rejected() {
-    let (k, kem) = key();
-    let unreachable =
-        json!({"pubkey": k.to_hex(), "kem_key": kem, "label": null, "kind": "daemon"});
-
-    assert!(serde_json::from_value::<Device>(unreachable).is_err());
 }
 
 #[test]

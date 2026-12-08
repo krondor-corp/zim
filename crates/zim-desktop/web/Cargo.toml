@@ -32,3 +32,4 @@ zim-core = { path = "../../zim-core" }
 zim-did = { path = "../../zim-did" }
 # The hub's shapes the UI shows (vault list items, devices), and `Url`.
 zim-api = { path = "../../zim-api", features = ["hub"] }
+chrono = { version = "0.4", default-features = false }

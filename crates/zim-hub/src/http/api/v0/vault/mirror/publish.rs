@@ -72,9 +72,7 @@ async fn pull_from_daemons(state: &AppState, user_id: uuid::Uuid, vault_id: Vaul
         if device.peer_kind() != Some(PeerKind::Daemon) {
             continue;
         }
-        let Some(peer_id) = device.peer_pubkey() else {
-            continue;
-        };
+        let peer_id = device.peer_pubkey();
         if let Err(e) = state
             .peer
             .coord()

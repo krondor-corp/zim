@@ -85,12 +85,13 @@ async fn start_code(
 
 async fn poll_code(State(hub): State<MockHub>, Json(body): Json<DeviceCodePollBody>) -> Response {
     assert_eq!(body.code, CODE);
-    // The daemon polls with its possession proof, and registers its
-    // X-Wing key in the same poll, signed by the identity it committed
-    // to at start.
-    let enroll = body.enroll.expect("daemon polls to enroll");
+    // Every poll carries the daemon's possession proof and its X-Wing
+    // key, both signed by the identity it committed to at start.
     let committed = hub.committed.lock().unwrap().unwrap();
-    assert!(enroll.kem_key.verify(&committed).is_ok());
+    let mut payload = body.code.as_bytes().to_vec();
+    payload.extend_from_slice(&committed.to_bytes());
+    assert!(committed.verify(&payload, &body.signature).is_ok());
+    assert!(body.kem_key.verify(&committed).is_ok());
     let polls = {
         let mut polls = hub.polls.lock().unwrap();
         *polls += 1;

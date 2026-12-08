@@ -43,17 +43,16 @@ use zim_crypto::PublicKey;
 use zim_did::{KeyReach, WebDid};
 use zim_did::{KeyReach, WebDid};
 
-/// A stored peer as its wire row. A row whose key or kind doesn't parse
-/// can't be addressed by any client, so it is left out of the roster.
+/// A stored peer as its wire row. A row whose kind or timestamp doesn't
+/// parse can't be described to any client, so it is left out of the
+/// roster.
 ///
 /// A web key has no endpoint of its own: it is reached through this
 /// hub. Every other key is dialed.
 fn device_of(r: &UserPeerListItem, hub: PublicKey) -> Option<Device> {
-    let pubkey = r.peer_pubkey()?;
     let kind = r.peer_kind()?;
     Some(Device {
-        did: Some(zim_did::Did::from_key(&pubkey)),
-        pubkey,
+        pubkey: r.peer_pubkey(),
         kem_key: r.kem_key().clone(),
         label: r.label().map(str::to_string),
         reach: match kind {
@@ -62,8 +61,8 @@ fn device_of(r: &UserPeerListItem, hub: PublicKey) -> Option<Device> {
         },
         kind: kind.into(),
         created_at: chrono::NaiveDateTime::parse_from_str(r.created_at(), "%Y-%m-%dT%H:%M:%SZ")
-            .ok()
-            .map(|t| t.and_utc()),
+            .ok()?
+            .and_utc(),
     })
 }
 

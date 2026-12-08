@@ -36,7 +36,7 @@ pub mod web_key;
 pub use admin::{AdminActionRequest, AdminUser, AdminUsers, AdminUsersRequest};
 pub use auth::{
     DeviceCodePollBody, DeviceCodePollOk, DeviceCodePollRequest, DeviceCodeStart,
-    DeviceCodeStartBody, DeviceCodeStartRequest, Enrollment, Me, MeRequest,
+    DeviceCodeStartBody, DeviceCodeStartRequest, Me, MeRequest,
 };
 pub use client::HubClient;
 pub use devices::{

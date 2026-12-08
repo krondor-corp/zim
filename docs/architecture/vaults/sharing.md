@@ -121,7 +121,9 @@ its `peers` table (`sign_id`, `kem_pk`, `reach`, `source`, `trusted`, `label`),
 every column read through a typed wrapper (`DbPublicKey`, `DbKemPublicKey`,
 `DbKeyReach`, `DbKeySource`). A stored value that
 does not decode fails the read of that row. It is never treated as a missing
-key. Both enrollment paths
+key. The hub's identity key columns (`user_peers.peer_pubkey`,
+`device_code_grants.pubkey`) are 32-byte BLOBs read through `DbPublicKey`, with
+the same rule. Both enrollment paths
 (`POST /api/v0/devices/self` and the signed `device-code/poll`) reject a key
 not signed by the enrolling device. A daemon reports its own signed key at
 `GET /_status/identity`.

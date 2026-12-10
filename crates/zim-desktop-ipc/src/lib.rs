@@ -130,6 +130,16 @@ pub struct VaultPath {
     pub at: Option<u64>,
 }
 
+/// `vault_shares`' reply: who holds the vault, from its decrypted
+/// roster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holders {
+    /// Everyone who can read and write.
+    pub members: Vec<PublicKey>,
+    /// Peers that hold the vault without being members (hubs, mirrors).
+    pub sync: Vec<PublicKey>,
+}
+
 /// One row of `vault_ls`'s reply: a name and a kind, never the entry
 /// itself (an entry carries key material).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -93,6 +93,23 @@ impl VaultLog for SqliteVaultLog {
     async fn list_vaults(&self) -> Result<Vec<VaultId>, VaultLogError<Self::Error>> {
         LogEntry::list_vault_ids(&self.db).map_err(VaultLogError::Provider)
     }
+
+    async fn prune(&self, id: VaultId, links: &[Link]) -> Result<(), VaultLogError<Self::Error>> {
+        let hashes: Vec<String> = links.iter().map(|l| l.hash().to_string()).collect();
+        LogEntry::prune(&self.db, id, &hashes).map_err(VaultLogError::Provider)
+    }
+
+    async fn label(&self, id: VaultId) -> Result<Option<String>, VaultLogError<Self::Error>> {
+        LogEntry::label(&self.db, id).map_err(VaultLogError::Provider)
+    }
+
+    async fn set_label(
+        &self,
+        id: VaultId,
+        label: String,
+    ) -> Result<(), VaultLogError<Self::Error>> {
+        LogEntry::set_label(&self.db, id, &label).map_err(VaultLogError::Provider)
+    }
 }
 
 #[cfg(test)]

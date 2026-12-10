@@ -1,22 +1,22 @@
 //! Log-only chain pull for relay-mode peers (hubs, future browser
 //! mirrors).
 //!
-//! Mirrors what `SyncCoordinator::apply_chain` does, but without
-//! constructing a `Vault` (and therefore without requiring a `Share`
-//! on the manifest or any decryption). Walks the chain by re-decoding
-//! manifest blobs and following their `previous` links; for each
-//! step it appends the entry to the log and pulls the pinned content
-//! blobs.
+//! What a peer that is not a member of the vault does with a pushed
+//! head. It cannot open a roster, so it cannot validate anything: it
+//! walks the chain by decoding the plaintext half of each manifest and
+//! following `previous` links, appends every entry to its log and
+//! pulls the pinned content blobs. Judging the chain is left to
+//! members (`zim_core::vault::validate`).
 //!
-//! Used by `SyncCoordinator::pull_from_peer` when the local peer
-//! doesn't hold a share for the vault — the hub-mirror path.
+//! Used by `SyncCoordinator::pull_from_peer` when no share opens with
+//! the local key — the hub-mirror path.
 
 use crate::blobs::BlobsProvider;
 use crate::iroh::{Downloader, Endpoint, Shuffled};
 use zim_core::blobs::BlobStore;
 use zim_core::fs::Manifest;
 use zim_core::linked_data::{Hash, Link};
-use zim_core::vault::{Head, VaultId, VaultLog};
+use zim_core::vault::{default_label, Head, VaultId, VaultLog};
 use zim_crypto::PublicKey;
 
 /// Walk the chain backward from `target_link`, appending each
@@ -95,21 +95,14 @@ pub async fn apply_chain_log_only<L: VaultLog>(
         }
     }
 
-    // Append every entry and download every pin. Pin downloads use
-    // the manifest's shareholders as discovery hints (same logic as
-    // `Vault::download_pins`).
+    // Append every entry and download every pin from the peer that
+    // pushed: who else holds the vault is in the roster, which a hub
+    // cannot read.
     for (manifest, link) in &manifests {
-        let previous = {
-            let p = manifest.previous().clone();
-            if p == Link::default() {
-                None
-            } else {
-                Some(p)
-            }
-        };
+        let previous = (!manifest.is_genesis()).then(|| manifest.previous().clone());
         log.append(
             vault_id,
-            manifest.name().to_string(),
+            default_label(vault_id),
             link.clone(),
             previous,
             manifest.height(),
@@ -117,16 +110,8 @@ pub async fn apply_chain_log_only<L: VaultLog>(
         .await
         .map_err(|e| anyhow::anyhow!("log.append height {}: {e}", manifest.height()))?;
 
-        let pin_peers: Vec<PublicKey> = manifest
-            .shares()
-            .iter()
-            .filter_map(|(_, share)| share.identity().pubkey())
-            .collect();
-        if pin_peers.is_empty() {
-            continue;
-        }
         for hash in manifest.pins().iter() {
-            download_hash(*hash, &pin_peers, blobs, endpoint).await?;
+            download_hash(*hash, &[peer_id], blobs, endpoint).await?;
         }
     }
 

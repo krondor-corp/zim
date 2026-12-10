@@ -394,7 +394,24 @@ Per-vault routes live under `/api/v0/vaults/:vault_id/`, all `POST` with a JSON 
 
 Both fields optional (`from` defaults to the head; `limit` to 20, capped at 100).
 Returns newest first: `{"entries": [{"height": 12, "link": "...", "author": "<hex key>"}]}`.
-`author` is null if the manifest blob isn't held locally.
+`author` is null if the manifest blob isn't held locally or this daemon
+cannot open it (the author is inside the encrypted roster).
+
+### POST /api/v0/vaults/:vault_id/shares - Members And Sync Peers
+
+Returns `{"you": "<did:key>", "shares": [{"peer": "<did>", "key": "<hex>"}], "sync": ["<did:key>"]}`.
+`shares` are the vault's members; `sync` are peers that hold the vault
+without being able to read it (hubs, mirrors). Read from the decrypted
+roster.
+
+### POST /api/v0/vaults/:vault_id/rename - Rename Locally
+
+```json
+{ "name": "notes" }
+```
+
+Sets this daemon's label for the vault. The name is not part of the vault
+and does not sync.
 
 ### POST /api/v0/vaults/:vault_id/ls and /cat - Read at a Version
 
@@ -404,10 +421,10 @@ An unknown height returns 404.
 ## Hub Gateway
 
 The hub serves *published* vaults, decrypted, to anyone with the link.
-Publishing hands the hub a read grant: a `Share` sealed to the hub's key
-that stays off the manifest (`Vault::detached_share`), so the hub reads
-every later version without joining the share set or gaining authority to
-author one. See [Vault Sharing](../architecture/vaults/sharing.md#publishing-through-the-hub).
+Publishing hands the hub a read grant: a `SealedShare` sealed with X-Wing to
+the hub's key agreement key that stays off the manifest
+(`Vault::detached_share`), so the hub reads every later version without
+joining the roster or gaining authority to author one. See [Vault Sharing](../architecture/vaults/sharing.md#publishing-through-the-hub).
 
 ### GET /api/v0/vaults/:vault_id/mirror - Publication Status
 
@@ -417,12 +434,13 @@ build: `<hub>/gw/<vault_id>/`.
 
 ### PUT /api/v0/vaults/:vault_id/mirror - Publish
 
-Authenticated (`RequireUser`). Body: `{ "share": <Share sealed to the hub's key> }`
+Authenticated (`RequireUser`). Body: `{ "share": "<SealedShare, base64url>" }`
 (`zim_api::hub::PublishRequest`). Replies `204`. Publishing again
 replaces the caller's grant.
 
-- `400` — the share isn't sealed to this hub's key.
-- `404` — the hub holds the vault and the caller owns no shareholder key on it.
+- `400` — the hub holds the vault and the share does not open its head for
+  this hub, or none of the caller's enrolled keys is a member in the head's
+  roster.
 
 The hub then pulls the vault from the caller's enrolled daemons, accepts
 pushes for it from the caller's devices, and keeps it current through its
@@ -444,8 +462,8 @@ curl http://localhost:8080/gw/<vault_id>/
 curl http://localhost:8080/gw/<vault_id>/notes/today.md
 ```
 
-A grant counts while its user owns a shareholder key on the head manifest.
-Revoking any share re-seeds the root lineage, after which older grants no
+A grant counts while one of its user's enrolled keys is a member in the head's
+decrypted roster. Removing any member re-seeds the root lineage, after which older grants no
 longer open the head and the vault reads as unpublished (`404`) until it is
 published again.
 

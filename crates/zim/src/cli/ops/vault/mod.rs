@@ -21,6 +21,7 @@ pub mod ls;
 pub mod mkdir;
 pub mod mv;
 pub mod publish;
+pub mod rename;
 pub mod rm;
 pub mod shares;
 pub mod sync;
@@ -78,6 +79,9 @@ pub enum Vault {
     Publish(publish::Publish),
     /// Stop publishing through your hub's gateway.
     Unpublish(unpublish::Unpublish),
+    /// Change this device's name for a vault. Names are local: a vault
+    /// that arrives by sync starts out as `vault-<id>`.
+    Rename(rename::Rename),
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -97,6 +101,7 @@ pub enum VaultOutput {
     Sync(sync::SyncOutput),
     Publish(publish::PublishOutput),
     Unpublish(unpublish::UnpublishOutput),
+    Rename(rename::RenameOutput),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -129,6 +134,8 @@ pub enum VaultError {
     Publish(#[from] publish::PublishError),
     #[error(transparent)]
     Unpublish(#[from] unpublish::UnpublishError),
+    #[error(transparent)]
+    Rename(#[from] rename::RenameError),
 }
 
 #[async_trait]
@@ -157,6 +164,7 @@ impl Op for Vault {
             Vault::Sync(c) => VaultOutput::Sync(c.run(c.build_context().await?).await?),
             Vault::Publish(c) => VaultOutput::Publish(c.run(c.build_context().await?).await?),
             Vault::Unpublish(c) => VaultOutput::Unpublish(c.run(c.build_context().await?).await?),
+            Vault::Rename(c) => VaultOutput::Rename(c.run(c.build_context().await?).await?),
         })
     }
 }
@@ -178,6 +186,7 @@ impl fmt::Display for VaultOutput {
             VaultOutput::Sync(o) => write!(f, "{o}"),
             VaultOutput::Publish(o) => write!(f, "{o}"),
             VaultOutput::Unpublish(o) => write!(f, "{o}"),
+            VaultOutput::Rename(o) => write!(f, "{o}"),
         }
     }
 }

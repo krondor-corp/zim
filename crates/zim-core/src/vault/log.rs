@@ -4,8 +4,8 @@
 //! records the link (content-addressed pointer to the manifest blob), its
 //! height in the chain, and a back-pointer to the previous entry.
 //!
-//! The [`VaultLog`] trait abstracts the storage backend. Implementers only
-//! need to provide the five core operations; the default [`VaultLog::head`]
+//! The [`VaultLog`] trait abstracts the storage backend. Implementers
+//! provide the core operations; the default [`VaultLog::head`]
 //! method derives the canonical head from `heads` + `height`.
 //!
 //! Concrete implementations live one level up — `SqliteVaultLog` and
@@ -78,7 +78,7 @@ pub enum VaultLogError<T> {
 /// supports forks (multiple heads at the same height) which are resolved
 /// by the sync layer.
 ///
-/// Implementers must provide the five required methods. The `head`,
+/// Implementers provide the required methods. The `head`,
 /// `probe`, and `exponential_sample` methods have default implementations
 /// in terms of the required ones; backends with single-shot query support
 /// (e.g. SQLite `WHERE link IN (…)`) can override `probe` for a faster
@@ -211,4 +211,22 @@ pub trait VaultLog: Send + Sync + Debug + Clone + 'static {
 
     /// List all vault IDs that have at least one log entry.
     async fn list_vaults(&self) -> Result<Vec<VaultId>, VaultLogError<Self::Error>>;
+
+    /// This peer's local label for the vault — the `name` its entries
+    /// were appended under, or whatever [`set_label`](Self::set_label)
+    /// last set. `None` for an unknown vault, or a log that keeps no
+    /// labels. Labels never leave the peer: the manifest carries no
+    /// name.
+    async fn label(&self, id: VaultId) -> Result<Option<String>, VaultLogError<Self::Error>>;
+
+    /// Drop `links` from the log: they stop being heads, and stop being
+    /// served to anyone who asks for the vault's tips. Used when
+    /// validation rejects a branch (a member's own log), or when a
+    /// member asks a hub to prune one. Unknown links are ignored. The
+    /// blobs are not touched.
+    async fn prune(&self, id: VaultId, links: &[Link]) -> Result<(), VaultLogError<Self::Error>>;
+
+    /// Rename the vault locally.
+    async fn set_label(&self, id: VaultId, label: String)
+        -> Result<(), VaultLogError<Self::Error>>;
 }

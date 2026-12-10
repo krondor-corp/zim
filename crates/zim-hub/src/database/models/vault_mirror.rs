@@ -2,17 +2,18 @@
 //! See the migration for why grants live here and not on the manifest.
 
 use uuid::Uuid;
-use zim_core::fs::Share;
 use zim_core::vault::VaultId;
-use zim_crypto::PublicKey;
+use zim_crypto::{PublicKey, SealedShare};
 
 use crate::database::types::DbUuid;
 use crate::database::Database;
 
-/// One user's grant on a vault: the root state sealed to the hub's key.
+/// One user's grant on a vault: the root state sealed to the hub's key
+/// agreement key. Held here, out of band — it is in no manifest and the
+/// hub is in no roster.
 pub struct VaultMirror {
     pub user_id: Uuid,
-    pub share: Share,
+    pub share: SealedShare,
 }
 
 impl VaultMirror {
@@ -21,17 +22,16 @@ impl VaultMirror {
     pub async fn publish(
         vault_id: VaultId,
         user_id: Uuid,
-        share: &Share,
+        share: &SealedShare,
         db: &Database,
     ) -> Result<(), sqlx::Error> {
-        let share = serde_json::to_string(share).map_err(|e| sqlx::Error::Encode(e.into()))?;
         sqlx::query(
             "INSERT INTO vault_mirrors (vault_id, user_id, share) VALUES (?, ?, ?) \
              ON CONFLICT (vault_id, user_id) DO UPDATE SET share = excluded.share",
         )
         .bind(vault_id.to_string())
         .bind(DbUuid::from(user_id))
-        .bind(share)
+        .bind(share.to_string())
         .execute(&**db)
         .await?;
         Ok(())
@@ -75,8 +75,9 @@ impl VaultMirror {
         .await?;
         rows.into_iter()
             .map(|(user_id, share)| {
-                let share =
-                    serde_json::from_str(&share).map_err(|e| sqlx::Error::Decode(e.into()))?;
+                let share = share
+                    .parse()
+                    .map_err(|e: zim_crypto::SealedShareError| sqlx::Error::Decode(e.into()))?;
                 Ok(Self {
                     user_id: user_id.into(),
                     share,
@@ -86,8 +87,7 @@ impl VaultMirror {
     }
 
     /// Whether `device` belongs to a user who published `vault_id` — the
-    /// hub then accepts that device's pushes for the vault even though
-    /// no hosted key is the recipient.
+    /// hub then accepts that device's pushes for the vault.
     pub async fn published_by_device(
         vault_id: VaultId,
         device: &PublicKey,
@@ -108,7 +108,7 @@ impl VaultMirror {
 #[cfg(test)]
 mod tests {
     use zim_core::linked_data::Hash;
-    use zim_crypto::{EntryRatchet, PrivateKey};
+    use zim_crypto::{EntryRatchet, PrivateKey, VaultNonce};
 
     use super::*;
     use crate::test_fixtures::{enroll_daemon, user};
@@ -117,8 +117,9 @@ mod tests {
         VaultId::from_hash(Hash::new(b"alice's site"))
     }
 
-    fn grant_to(hub: &PrivateKey) -> Share {
-        Share::seal(&EntryRatchet::seed(), &hub.public(), 0, None).unwrap()
+    fn grant_to(hub: &PrivateKey) -> SealedShare {
+        let site_nonce = VaultNonce::generate();
+        SealedShare::seal(&EntryRatchet::seed(), 0, &hub.kem().public(), &site_nonce).unwrap()
     }
 
     #[tokio::test]

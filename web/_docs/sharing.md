@@ -17,12 +17,27 @@ as that device has run `zim hub peers sync`). See
 
 ## Share with someone else
 
-You need the other person's identity — either their device's `did:key`
-or their hub account (`did:web:their-hub`). Add it as a shareholder:
+To share with someone's hub account, you need its identity
+(`did:web:their-hub…`). Add it as a shareholder:
 
 ```bash
 zim vault shares add notes did:web:hub.example.com:u:<account>
 ```
+
+To share with a device that isn't on a hub, pair with it first. Ask its
+owner for the identity that `zim id` prints, add it as a peer while that
+device is online, then share by the nickname you gave it:
+
+```bash
+zim peers add carol did:key:z6Mk…
+zim vault shares add notes carol
+```
+
+Pairing is what fetches the key the vault is encrypted to for that
+device. Sharing straight to a `did:key` you haven't paired with is
+refused. If the device is offline, `zim peers add` is refused too: run
+it again once the device is online, or ask its owner for its key and
+pass it with `--kem-key`.
 
 From the browser, use the vault's details panel to see and manage
 shareholders.
@@ -31,6 +46,14 @@ Once added, the vault syncs to them automatically over the peer-to-peer
 transport — directly when you're both online, relayed through a hub when
 one of you isn't. They open it like any other vault.
 
+A vault's name is yours alone: it isn't part of the vault and isn't shared.
+A vault someone shares with you shows up as `vault-` followed by the start of
+its id. Give it a name of your own:
+
+```bash
+zim vault rename vault-1a2b3c4d notes
+```
+
 ## See and revoke access
 
 ```bash
@@ -38,9 +61,10 @@ zim vault shares list notes            # who can decrypt this vault
 zim vault shares rm notes <identity>   # revoke a share
 ```
 
-Revoking removes that identity's key going forward. Because each device
-holds its own share, you add or remove devices individually — no key
-rotation, no re-sharing with everyone else.
+Revoking locks that identity out of every later version: the vault's keys
+are replaced and handed to everyone who remains, automatically. It can't
+take back what they already read. Removing an account removes all of its
+devices.
 
 ## What a shareholder can do
 

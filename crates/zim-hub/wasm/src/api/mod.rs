@@ -35,7 +35,7 @@ mod mirror;
 mod vault;
 
 pub use client::{HubClient, LocalKey};
-pub(crate) use did::{resolve_hub_key, resolve_user_keys};
+pub(crate) use did::{resolve_hub, resolve_user_members};
 pub(crate) use vault::{GetBlob, GetHead, GetLog, PostHead, PutBlob};
 
 /// Server-opaque label describing the escrow wrap scheme (see

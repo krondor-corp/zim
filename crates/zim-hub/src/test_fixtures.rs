@@ -1,6 +1,6 @@
 //! Shared test fixtures: an in-memory hub database with named users,
-//! and auth config. Tests read as stories — Alice owns things, Bob is
-//! the admin — so the setup lives here instead of in every test.
+//! and auth config. Tests read as stories — Alice and Bob are tenants
+//! of one hub — so the setup lives here instead of in every test.
 
 use zim_crypto::{PrivateKey, PublicKey};
 
@@ -28,28 +28,15 @@ pub fn auth_config(admin_emails: &[&str]) -> AuthConfig {
 }
 
 /// A user to create: `user(&db, "alice").await` is an approved,
-/// non-admin Google user `alice@example.com`; chain switches to change
-/// that (`user(&db, "bob").admin().await`). Awaiting it inserts the row.
+/// non-admin Google user `alice@example.com`. Awaiting it inserts the
+/// row.
 pub fn user<'a>(db: &'a Database, name: &'a str) -> UserFixture<'a> {
-    UserFixture {
-        db,
-        name,
-        admin: false,
-    }
+    UserFixture { db, name }
 }
 
 pub struct UserFixture<'a> {
     db: &'a Database,
     name: &'a str,
-    admin: bool,
-}
-
-impl UserFixture<'_> {
-    /// Make them a hub admin.
-    pub fn admin(mut self) -> Self {
-        self.admin = true;
-        self
-    }
 }
 
 impl<'a> std::future::IntoFuture for UserFixture<'a> {
@@ -63,7 +50,7 @@ impl<'a> std::future::IntoFuture for UserFixture<'a> {
             User::create(
                 &email,
                 self.name,
-                self.admin,
+                false,
                 true,
                 DbAuthProvider::Google,
                 Some(&sub),
@@ -75,8 +62,7 @@ impl<'a> std::future::IntoFuture for UserFixture<'a> {
     }
 }
 
-/// Enroll a fresh browser web key for `user`; returns its public key
-/// (what a vault manifest lists as a shareholder).
+/// Enroll a fresh browser web key for `user`; returns its public key.
 pub async fn enroll_web_key(db: &Database, user: &User) -> PublicKey {
     let key = PrivateKey::generate();
     UserPeer::create(

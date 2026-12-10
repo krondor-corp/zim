@@ -45,8 +45,9 @@ base64 = "0.22"
 url = { workspace = true }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 serde_bytes = "0.11"
-# Console diagnostics from the SDK (e.g. how many devices a new vault shared to).
-web-sys = { version = "0.3", features = ["console"] }
+# Console diagnostics from the SDK (e.g. how many devices a new vault shared to),
+# and `localStorage` for the browser's own vault list.
+web-sys = { version = "0.3", features = ["console", "Window", "Storage"] }
 
 # zim-core is iroh-free and wasm-clean by construction (no features).
 zim-core = { path = "../../zim-core" }

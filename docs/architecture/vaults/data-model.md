@@ -56,10 +56,12 @@ versioned; a save commits the filesystem and operations into a new manifest.
 
 Saving a vault:
 
-1. Generates a fresh vault secret.
+1. Advances the root ratchet one step, or mints a fresh root lineage when a
+   member was removed.
 2. Saves changed directory bodies and file references.
-3. Re-seals the new vault secret to every shareholder.
-4. Stores pending operations under the new secret.
+3. Carries the sealed shares forward, sealing one for each member added; after
+   a removal, re-seals the new lineage to every remaining member.
+4. Stores pending operations under the new root state.
 5. Updates the root, inline metadata, pins, operation clock, previous link, and
    height.
 6. Signs and stores the manifest.
@@ -67,7 +69,7 @@ Saving a vault:
 
 Existing file ciphertext is not re-encrypted merely because the vault is
 saved. Rewritten directory ancestors receive fresh secrets; the root uses the
-new vault secret.
+new root state.
 
 ## Source Of Truth
 

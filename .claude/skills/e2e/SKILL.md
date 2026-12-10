@@ -46,6 +46,13 @@ is already scoped to it).
   `./bin/dev hub enroll`), NOT instantly at login. If web↔local looks stuck,
   re-run enroll and wait.
 
+**Sharing needs pairing.** A daemon is shared with as a contact, by nick,
+and a contact always holds the peer's signed KEM key. `./bin/dev seed` and
+`make e2e` introduce the nodes to each other first and then pair them with
+`peers add`, which pings the peer for that key. Adding a peer by hand while
+it is down is refused: run `peers add` once it is up (or pass `--kem-key`)
+before `vault shares add`; a bare `did:key` that is not a contact is refused.
+
 ## E2E Test Flow (Track A — local p2p, no docker)
 
 **Fast path: `make e2e`** runs the `zim-e2e` crate: a hermetic one-shot
@@ -53,7 +60,13 @@ with a PASS/FAIL exit code — its own daemons on free ports picked at boot
 (fresh homes under `data/e2e/`; the interactive env and other worktrees'
 runs are untouched), fixtures
 through the real CLI, and poll-based cross-node verification (peers
-cross-introduced directly, so no DHT wait). Use the manual steps below
+cross-introduced directly, so no DHT wait). Its last stage boots a real
+hub (`zim-hub --features dev-login`, built by `make e2e`; filesystem blob
+store, no docker) and runs the "web key resolves and corrects a bad head"
+story: a third daemon, `mallory`, is removed from a vault and pushes a
+stale fork plus an unreadable head; a web key driven through the same
+client the browser uses (`zim_api::hub::web_key`) must reject both, read
+alice's head, and prune (see `crates/zim-e2e/src/bad_head.rs`). Use the manual steps below
 when you need to inspect intermediate state in the *interactive* env;
 the checks are the same.
 
@@ -71,7 +84,10 @@ the checks are the same.
 6. Verify on alice: `./bin/dev cli alice vault list`,
    `./bin/dev cli alice vault cat demo /guide.md`
 7. **Wait for sync**, then verify on bob:
-   - `./bin/dev cli bob vault list` → includes `demo`
+   - `./bin/dev cli bob vault list` → includes the shared vault as
+     `vault-<first 8 hex of its id>` (names are local labels and are not
+     shared). Rename it so the commands below work:
+     `./bin/dev cli bob vault rename vault-<id8> demo`
    - `./bin/dev cli bob vault cat demo /readme.md` → alice's content
 8. Round-trip the other way:
    - `echo "hi from bob" | ./bin/dev cli bob vault add demo /b.md`
@@ -120,7 +136,7 @@ on macOS, `/dev/fuse` on Linux) and (b) a daemon built with the fuse feature
     the approval page (no web-key prompt) → Approve → the CLI enrolls.
 13. **web → local**: edit a file in the browser tree, then
     `./bin/dev cli alice vault cat <vault> /<file>` — the hub announces the
-    head to shareholder daemons over iroh.
+    head to member daemons over iroh.
 14. **local → web**: `echo hi | ./bin/dev cli alice vault add demo /from-alice.md`,
     refresh the tree. (Stuck? `./bin/dev cli alice hub peers sync`, wait.)
 15. Verify blobs in minio: `./bin/minio status`, then

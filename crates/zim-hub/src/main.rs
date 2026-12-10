@@ -84,7 +84,7 @@ fn banner(config: &Config) {
         "  doc      http://{}/.well-known/did.json",
         config.listen_address
     );
-    tracing::info!("  services http, peer (in-process / relay)");
+    tracing::info!("  services http, peer (in-process)");
     let providers: Vec<_> = config
         .auth
         .providers

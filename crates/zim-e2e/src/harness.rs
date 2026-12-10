@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 
-/// Each node's daemon pid, written at spawn so the next boot can reap
-/// a stale run (e.g. a previous `--keep`) before wiping its homes.
-const PID_FILE: &str = "daemon.pid";
+/// Each process's pid (a node's daemon, the hub), written at spawn so
+/// the next boot can reap a stale run (e.g. a previous `--keep`) before
+/// wiping its home.
+pub const PID_FILE: &str = "daemon.pid";
 
 pub struct Node {
     pub nick: String,
@@ -67,6 +68,38 @@ impl Node {
     pub fn id(&self, zim_bin: &Path) -> Result<String> {
         let out = self.cli(zim_bin, &["id"], None)?;
         Ok(out.lines().last().unwrap_or_default().trim().to_string())
+    }
+
+    /// The node's signed X-Wing key, as its identity endpoint reports
+    /// it: what a hub registers beside the pubkey.
+    pub fn kem_key(&self) -> Result<String> {
+        let identity: serde_json::Value =
+            reqwest::blocking::get(self.api("/_status/identity"))?.json()?;
+        identity["kem_key"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("{} reports no kem_key", self.nick))
+    }
+
+    /// The id of the vault this node labels `name`. A label is local
+    /// to the node that set it: every other node has to be asked for
+    /// the vault by id.
+    pub fn vault_id(&self, zim_bin: &Path, name: &str) -> Result<String> {
+        let out = self.cli(zim_bin, &["vault", "list", "--plain"], None)?;
+        let vaults: serde_json::Value = serde_json::from_str(&out)?;
+        vaults
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|v| v["name"] == name)
+            .and_then(|v| v["vault_id"].as_str())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("{} has no vault named '{name}'", self.nick))
+    }
+
+    /// Whether this node holds vault `id`.
+    pub fn holds(&self, zim_bin: &Path, id: &str) -> bool {
+        self.cli(zim_bin, &["vault", "head", id], None).is_ok()
     }
 }
 
@@ -190,6 +223,20 @@ impl Harness {
         self.wait_healthy(Duration::from_secs(30))
     }
 
+    /// Kill one node's daemon and leave it down.
+    pub fn stop(&mut self, nick: &str) -> Result<()> {
+        let node = self
+            .nodes
+            .iter_mut()
+            .find(|n| n.nick == nick)
+            .ok_or_else(|| anyhow!("stop: unknown node '{nick}'"))?;
+        if let Some(mut child) = node.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        Ok(())
+    }
+
     pub fn node(&self, nick: &str) -> Result<&Node> {
         self.nodes
             .iter()
@@ -289,7 +336,7 @@ impl Drop for Harness {
 /// each one; all `n` listeners are held until every port is known (so
 /// no two nodes get the same port), then released and the numbers
 /// handed to the daemons. The window before a daemon binds is tiny.
-fn free_ports(n: usize) -> Result<Vec<u16>> {
+pub fn free_ports(n: usize) -> Result<Vec<u16>> {
     let listeners = (0..n)
         .map(|_| std::net::TcpListener::bind(("127.0.0.1", 0)).context("pick a free port"))
         .collect::<Result<Vec<_>>>()?;
@@ -299,9 +346,10 @@ fn free_ports(n: usize) -> Result<Vec<u16>> {
         .collect()
 }
 
-/// SIGKILL any daemon a previous run left under `data_root`, found
-/// via each home's pid file. Only processes that are still a
-/// `daemon run` are killed, so a recycled pid is left alone. SIGKILL
+/// SIGKILL any daemon or hub a previous run left under `data_root`,
+/// found via each home's pid file. Only processes that are still a
+/// `daemon run` or a `zim-hub` are killed, so a recycled pid is left
+/// alone. SIGKILL
 /// because these are throwaways: SIGTERM triggers the daemon's
 /// graceful drain, slower than our patience.
 fn reap_stale(data_root: &Path) {
@@ -316,10 +364,13 @@ fn reap_stale(data_root: &Path) {
         let is_daemon = Command::new("ps")
             .args(["-p", pid, "-o", "command="])
             .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).contains("daemon run"))
+            .map(|o| {
+                let command = String::from_utf8_lossy(&o.stdout);
+                command.contains("daemon run") || command.contains("zim-hub")
+            })
             .unwrap_or(false);
         if is_daemon {
-            eprintln!("  clearing stale daemon (pid {pid})");
+            eprintln!("  clearing stale process (pid {pid})");
             let _ = Command::new("kill").args(["-9", pid]).status();
         }
     }

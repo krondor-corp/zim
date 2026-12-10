@@ -61,9 +61,7 @@ async fn make_coordinator_with(
     let blobs = BlobsProvider::memory().await.unwrap();
     let log = MemoryVaultLog::new();
     let secret = zim_crypto::PrivateKey::generate();
-    let iroh_secret = zim_peer::iroh::to_iroh_secret_key(&secret);
-    let endpoint = zim_peer::iroh::Endpoint::builder()
-        .secret_key(iroh_secret)
+    let endpoint = zim_peer::iroh::endpoint_builder(&secret)
         .bind()
         .await
         .unwrap();

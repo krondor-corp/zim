@@ -198,7 +198,7 @@ impl Harness {
     }
 
     /// Peer plumbing: init each node, cross-add address books, and
-    /// cross-introduce direct NodeAddrs so local dials skip discovery.
+    /// cross-introduce direct EndpointAddrs so local dials skip discovery.
     pub fn wire_peers(&self) -> Result<()> {
         let client = reqwest::blocking::Client::new();
         for node in &self.nodes {

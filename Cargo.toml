@@ -89,8 +89,20 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
 clap = { version = "4.5", features = ["derive", "env"] }
 
 # IPFS/P2P
-iroh = { version = "^0.93", features = ["discovery-pkarr-dht"] }
-iroh-blobs = { version = "^0.95" }
+iroh = { version = "1.6", default-features = false, features = [
+    "metrics",
+    "fast-apple-datapath",
+    "portmapper",
+    "tls-aws-lc-rs",
+] }
+iroh-blobs = { version = "0.105", default-features = false }
+# Mainline-DHT (pkarr) address lookup — split out of iroh proper in 1.0.
+iroh-mainline-address-lookup = "0.6"
+rustls = { version = "0.23.46", default-features = false, features = [
+    "std",
+    "aws-lc-rs",
+    "prefer-post-quantum",
+] }
 cid = { version = "0.11", features = ["serde"] }
 ipld-core = { version = "0.4", features = ["serde"] }
 serde_ipld_dagcbor = "0.6"

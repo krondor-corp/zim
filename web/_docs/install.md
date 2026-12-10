@@ -46,7 +46,8 @@ Everything except `zim mount` works identically in the standard build.
 
 ### From source
 
-Needs a Rust toolchain ([rustup.rs](https://rustup.rs)):
+Needs a Rust toolchain ([rustup.rs](https://rustup.rs)) and a C compiler
+(Xcode command line tools on macOS, `build-essential` on Debian/Ubuntu):
 
 ```bash
 cargo install --locked zim-cli --features hub

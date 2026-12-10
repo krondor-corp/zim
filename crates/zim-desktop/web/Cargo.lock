@@ -3353,6 +3353,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "hex",
  "reqwest",
  "serde",
  "serde_json",

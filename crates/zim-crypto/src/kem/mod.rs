@@ -24,7 +24,7 @@ use sha2::Sha256;
 use x_wing::{Decapsulate, Decapsulator, KeyExport};
 
 use crate::keys::PrivateKey;
-use crate::signed::Signable;
+use crate::signed::{Signable, Signed};
 
 /// HKDF `info` for deriving the X-Wing seed from a holder seed. Part of
 /// the key schedule: changing it changes every holder's KEM keypair.
@@ -62,6 +62,12 @@ impl PrivateKey {
             .expand(KEM_SEED_LABEL, &mut seed)
             .expect("32 bytes is a valid HKDF-SHA256 output length");
         KemSecretKey(x_wing::DecapsulationKey::from(seed))
+    }
+
+    /// This holder's KEM public key, signed by its identity key — the
+    /// form in which it is published.
+    pub fn signed_kem_key(&self) -> Signed<KemPublicKey> {
+        Signed::sign(self.kem().public(), self)
     }
 }
 

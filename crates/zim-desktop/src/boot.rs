@@ -44,6 +44,7 @@ pub async fn boot(state: &AppState) -> CmdResult<BootInfo> {
     let client = ApiClient::new(&endpoint).map_err(|e| boot(&e))?;
     let identity = client.call(IdentityRequest {}).await.map_err(from_api)?;
     let peer_id = PublicKey::from_hex(&identity.node_id).map_err(|e| boot(&e))?;
+    let kem_key = identity.kem_key.parse().map_err(|e| boot(&e))?;
 
     state
         .set_session(Session {
@@ -56,6 +57,7 @@ pub async fn boot(state: &AppState) -> CmdResult<BootInfo> {
         hub_linked: hub_linked(&home),
         home,
         peer_id,
+        kem_key,
         port: conn.port,
         app_version,
         daemon_version: conn.version.unwrap_or_default(),

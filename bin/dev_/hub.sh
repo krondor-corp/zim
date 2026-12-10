@@ -191,16 +191,17 @@ hub_enroll() {
     }
     local devseed="$PROJECT_ROOT/target/debug/zim-hub-devseed"
 
-    # Collect LABEL=PUBKEY for every dev node.
+    # Collect LABEL=PUBKEY,KEMKEY for every dev node.
     local args=()
     for n in $(get_node_names); do
-        local pk
+        local pk kem
         pk="$(node_id "$n")"
-        if [[ -z "$pk" ]]; then
-            echo -e "${YELLOW}  skipping $n — could not read its pubkey${NC}"
+        kem="$(node_kem_key "$n")"
+        if [[ -z "$pk" || -z "$kem" ]]; then
+            echo -e "${YELLOW}  skipping $n — could not read its keys${NC}"
             continue
         fi
-        args+=("$n=$pk")
+        args+=("$n=$pk,$kem")
     done
     if [[ ${#args[@]} -eq 0 ]]; then
         echo -e "${RED}no node pubkeys — start daemons first: ./bin/dev run -b${NC}"
@@ -223,7 +224,7 @@ hub_enroll() {
         home="$(get_data_dir "$n")"
         printf '{\n  "hub_url": "%s",\n  "enrolled_pubkey": "%s",\n  "enrolled_at": "%s"\n}\n' \
             "$(hub_url)" "$pk" "$now" > "$home/hub-session.json"
-        # The hub itself must be a contact — its pushes (browser-side
+        # The hub's key must be in the peer book — its pushes (browser-side
         # writes fanned out over iroh) are gated by ContactsAcceptPolicy,
         # and `hub peers sync` only adds roster *devices*. A real
         # `zim hub login` does this; the dev stand-in must too.
@@ -245,7 +246,7 @@ hub_did() {
         exit 1
     }
     # The document's own `id` is the first one; later ones are its keys
-    # (`…#key-0`), and a contact recorded with a fragment never resolves.
+    # (`…#key-0`), and a DID given with a fragment never resolves.
     local did
     did=$(echo "$doc" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 \
         | sed -E 's/.*"([^"]+)"$/\1/')

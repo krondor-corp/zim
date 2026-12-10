@@ -43,7 +43,10 @@ curl http://localhost:5001/_status/readyz
 Response: `{"status": "ok"}` or `{"status": "error", "message": "..."}`
 
 ### GET /_status/identity
-Returns the node's peer identity.
+Returns the node's public keys: its Ed25519 identity (hex) and its X-Wing key
+agreement key signed by that identity (`Signed<KemPublicKey>` text form, unpadded
+base64url). The second is what `zim peers add --kem-key` and the hub's
+enrollment accept.
 
 ```bash
 curl http://localhost:5001/_status/identity
@@ -52,7 +55,8 @@ curl http://localhost:5001/_status/identity
 Response:
 ```json
 {
-  "node_id": "2gx...abc"
+  "node_id": "2gx...abc",
+  "kem_key": "mHk...xyz"
 }
 ```
 

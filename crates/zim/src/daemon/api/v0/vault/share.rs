@@ -4,13 +4,13 @@ use axum::Json;
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
 use zim_core::linked_data::Link;
-use zim_did::Did;
+use zim_did::{Did, Reach};
 
 use crate::daemon::api::client::ApiRequest;
 use crate::daemon::api::v0::vault::extractor::VaultHandle;
 use crate::daemon::state::vault_lookup_response;
 use crate::ServiceState;
-use zim_peer::VaultLookupError;
+use zim_peer::{keys_for, VaultLookupError};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ShareRequest {
@@ -34,14 +34,10 @@ pub async fn handler(
     Json(req): Json<ShareRequest>,
 ) -> Result<impl IntoResponse, ShareError> {
     let identity = Did::parse(&req.peer).map_err(|e| ShareError::BadPeer(e.to_string()))?;
-    // *Share to a DID* — one operation across every shape. `did:key`
-    // yields a single direct reach; `did:web` resolves the document
-    // and yields one reach per verification method (the whole device set),
-    // each sealed to its own client and routed via the host. The storage
-    // layer stays pubkey-shaped — resolution stops at this boundary.
-    let reaches = zim_did::resolve_reaches(&identity, state.resolver().as_ref())
-        .await
-        .map_err(|e| ShareError::BadPeer(e.to_string()))?;
+    // *Share to a DID* — one operation across every shape. Each
+    // device gets its own reach, sealed to its own client; the storage
+    // layer stays pubkey-shaped, so resolution stops at this boundary.
+    let reaches = reaches_for(&state, &identity).await?;
     for reach in &reaches {
         vault
             .add_reach(reach.clone())
@@ -72,6 +68,26 @@ pub async fn handler(
         }),
     )
         .into_response())
+}
+
+/// Who a share to `identity` goes to.
+///
+/// One reach per key the peer book holds for `identity`: a relayed
+/// key is routed via its hub, every other key is dialed. The store
+/// answers; the hub is asked only the first time an account is shared
+/// with, and what it returns is stored. Nothing is re-resolved per
+/// share.
+async fn reaches_for(state: &ServiceState, identity: &Did) -> Result<Vec<Reach>, ShareError> {
+    let keys = keys_for(state.peers(), state.resolver().as_ref(), identity)
+        .await
+        .map_err(|e| ShareError::BadPeer(e.to_string()))?;
+    Ok(keys
+        .iter()
+        .map(|key| Reach {
+            client: key.sign_id,
+            via: key.reach.relay().map(|hub| (Did::from_key(&hub), hub)),
+        })
+        .collect())
 }
 
 #[derive(Debug, thiserror::Error)]

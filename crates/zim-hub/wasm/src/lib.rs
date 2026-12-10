@@ -219,6 +219,20 @@ pub fn sign_enroll_challenge(challenge_hex: &str) -> Result<String, JsError> {
     })
 }
 
+/// The session key's X-Wing public key signed by its Ed25519 identity
+/// (`Signed<KemPublicKey>` text form) — registered with the hub at enrolment so
+/// others can seal vault shares to this account's web key.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn session_signed_kem_key() -> Result<String, JsError> {
+    SESSION_KEY.with(|cell| {
+        let borrow = cell.borrow();
+        let key = borrow
+            .as_ref()
+            .ok_or_else(|| JsError::new("no session key loaded; call generateKey first"))?;
+        Ok(key.signed_kem_key().to_string())
+    })
+}
+
 /// Hex of the loaded session key's 32-byte seed, for caching in the tab's
 /// `sessionStorage` so navigation doesn't re-prompt for the passphrase.
 /// Only the *encrypted* blob is persisted at rest (see [`encrypt_key_blob`]);

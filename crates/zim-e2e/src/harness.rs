@@ -197,21 +197,14 @@ impl Harness {
             .ok_or_else(|| anyhow!("fixture references unknown node '{nick}'"))
     }
 
-    /// Peer plumbing: init each node, cross-add address books, and
-    /// cross-introduce direct EndpointAddrs so local dials skip discovery.
+    /// Peer plumbing: init each node, cross-introduce direct
+    /// EndpointAddrs so local dials skip discovery, then cross-add
+    /// address books. Introductions come first: adding a peer pings it
+    /// for its KEM key, so it has to be dialable by then.
     pub fn wire_peers(&self) -> Result<()> {
         let client = reqwest::blocking::Client::new();
         for node in &self.nodes {
             let _ = node.cli(&self.zim_bin, &["init"], None);
-        }
-        for a in &self.nodes {
-            for b in &self.nodes {
-                if a.nick == b.nick {
-                    continue;
-                }
-                let b_id = b.id(&self.zim_bin)?;
-                let _ = a.cli(&self.zim_bin, &["peers", "add", &b.nick, &b_id], None);
-            }
         }
         // Direct introduction: fetch each node's NodeAddr and hand it to
         // every other node (the hermetic-dial path — see
@@ -232,6 +225,16 @@ impl Harness {
                     .send()?
                     .error_for_status()
                     .with_context(|| format!("introduce {} to {}", a.nick, b.nick))?;
+            }
+        }
+        for a in &self.nodes {
+            for b in &self.nodes {
+                if a.nick == b.nick {
+                    continue;
+                }
+                let b_id = b.id(&self.zim_bin)?;
+                a.cli(&self.zim_bin, &["peers", "add", &b.nick, &b_id], None)
+                    .with_context(|| format!("{} adds {}", a.nick, b.nick))?;
             }
         }
         Ok(())

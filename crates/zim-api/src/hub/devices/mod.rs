@@ -7,12 +7,12 @@ pub use list::DevicesRequest;
 pub use list::DevicesResponse;
 pub use remove::RemoveDeviceRequest;
 
-mod wire;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use zim_crypto::PublicKey;
-use zim_did::Did;
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
+use zim_did::{Did, KeyReach};
+
+use super::wire;
 
 /// Device class. Same lowercase tags the hub stores (`web` | `daemon`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -54,8 +54,17 @@ pub struct Device {
     /// that is `None`, and `None` goes back out as `""`.
     #[serde(default, with = "wire::empty_is_none")]
     pub did: Option<Did>,
+    /// The device's X-Wing public key, signed by `pubkey`. The hub
+    /// checked the signature at enrollment; a consumer that seals to it
+    /// verifies again (`kem_key.verify(&pubkey)`) rather than trust the
+    /// hub's word.
+    pub kem_key: Signed<KemPublicKey>,
     pub label: Option<String>,
     pub kind: DeviceKind,
+    /// Where a push for this key is delivered: dialed, or handed to
+    /// the hub that holds it. The same reach the account's DID
+    /// document gives the key.
+    pub reach: KeyReach,
     #[serde(default, with = "wire::timestamp")]
     pub created_at: Option<DateTime<Utc>>,
 }

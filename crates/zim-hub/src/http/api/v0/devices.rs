@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use zim_crypto::PublicKey;
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
 
 use crate::database::models::{EnrollChallenge, PeerKind, UserPeer, UserPeerListItem};
 use crate::http::auth::RequireUser;
@@ -39,16 +39,26 @@ pub fn router(state: AppState) -> Router<AppState> {
 // Wire types are shared: `zim_api::hub::{Device, DevicesResponse}`. This
 // route mirrors `zim_api::hub::DevicesRequest` (`GET /api/v0/devices`).
 use zim_api::hub::{Device, DevicesResponse};
+use zim_did::{KeyReach, WebDid};
 
 /// A stored peer as its wire row. A row whose key or kind doesn't parse
 /// can't be addressed by any client, so it is left out of the roster.
-fn device_of(r: &UserPeerListItem) -> Option<Device> {
+///
+/// A web key has no endpoint of its own: it is reached through this
+/// hub. Every other key is dialed.
+fn device_of(r: &UserPeerListItem, hub: PublicKey) -> Option<Device> {
     let pubkey = r.peer_pubkey()?;
+    let kind = r.peer_kind()?;
     Some(Device {
         did: Some(zim_did::Did::from_key(&pubkey)),
         pubkey,
+        kem_key: r.kem_key().clone(),
         label: r.label().map(str::to_string),
-        kind: r.peer_kind()?.into(),
+        reach: match kind {
+            PeerKind::Web => KeyReach::Relay { peer: hub },
+            PeerKind::Daemon => KeyReach::Peer,
+        },
+        kind: kind.into(),
         created_at: chrono::NaiveDateTime::parse_from_str(r.created_at(), "%Y-%m-%dT%H:%M:%SZ")
             .ok()
             .map(|t| t.and_utc()),
@@ -57,9 +67,18 @@ fn device_of(r: &UserPeerListItem) -> Option<Device> {
 
 /// `GET /api/v0/devices` — the signed-in user's enrolled peers.
 async fn list(State(state): State<AppState>, RequireUser(user): RequireUser) -> Response {
+    let account = match WebDid::parse(&format!("{}:u:{}", state.did, user.id())) {
+        Ok(did) => did,
+        Err(e) => {
+            tracing::error!("account did for {}: {e}", user.id());
+            return (StatusCode::INTERNAL_SERVER_ERROR, "invalid hub identity").into_response();
+        }
+    };
+    let hub = state.peer.secret().public();
     match UserPeer::list_for_user(user.id(), &state.db).await {
         Ok(rows) => Json(DevicesResponse {
-            devices: rows.iter().filter_map(device_of).collect(),
+            account,
+            devices: rows.iter().filter_map(|r| device_of(r, hub)).collect(),
         })
         .into_response(),
         Err(e) => {
@@ -128,6 +147,9 @@ pub struct SelfEnrollBody {
     /// 128-char lowercase hex of the ed25519 signature over
     /// `challenge_bytes || pubkey_bytes`.
     pub signature: String,
+    /// The device's X-Wing public key signed by `pubkey` — text form of
+    /// [`Signed<KemPublicKey>`]. Vault shares for this device are sealed to it.
+    pub kem_key: String,
 }
 
 async fn self_enroll(
@@ -185,6 +207,17 @@ async fn self_enroll(
         return (StatusCode::UNAUTHORIZED, "signature does not verify").into_response();
     }
 
+    // 4b. The KEM key must be signed by the same device key — the hub
+    //     stores and republishes it, and never vouches for one it has
+    //     not checked.
+    let kem_key = match body.kem_key.parse::<Signed<KemPublicKey>>() {
+        Ok(k) if k.verify(&pubkey).is_ok() => k,
+        Ok(_) => {
+            return (StatusCode::UNAUTHORIZED, "kem_key is not signed by pubkey").into_response()
+        }
+        Err(_) => return (StatusCode::BAD_REQUEST, "invalid kem_key").into_response(),
+    };
+
     // 5. Idempotent path: if THIS user already has THIS pubkey
     //    enrolled, treat the call as a successful no-op. Lets
     //    `zim hub login` re-run without manual cleanup — the daemon
@@ -219,7 +252,7 @@ async fn self_enroll(
     // and needs none; daemons may set one to tell devices apart. Empty → NULL.
     let label = body.label.trim();
     let label = (!label.is_empty()).then_some(label);
-    match UserPeer::create(user.id(), &pubkey, label, kind, &state.db).await {
+    match UserPeer::create(user.id(), &pubkey, &kem_key, label, kind, &state.db).await {
         Ok(_) => {}
         Err(sqlx::Error::Database(e)) if e.message().contains("UNIQUE constraint failed") => {
             return (StatusCode::CONFLICT, "already enrolled").into_response();

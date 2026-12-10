@@ -12,11 +12,14 @@
 //! rotation means a fresh hub identity and a new `did:web`.
 
 use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Json;
 use axum::Router;
+use zim_crypto::PrivateKey;
 // Emit the same document type the daemons/SDK parse — one definition.
-use zim_did::{DidDocument, VerificationMethod};
+use zim_did::{Did, DidDocument, KeyReach};
 
 use crate::state::AppState;
 
@@ -26,24 +29,46 @@ pub fn router(state: AppState) -> Router<AppState> {
         .with_state(state)
 }
 
-async fn did_doc(State(state): State<AppState>) -> Json<DidDocument> {
-    let pk = state.peer.secret().public();
-    // `did:key:z6Mk…` for the hub's own iroh identity. The pubkey is
-    // the multibase tail. We rebuild it through `zim_did` so the
-    // encoding stays in lockstep with the rest of the workspace.
-    let key_did = zim_did::Did::from_key(&pk);
-    let key_did_str = key_did.to_string();
-    let multibase = key_did_str
-        .strip_prefix("did:key:")
-        .unwrap_or(&key_did_str)
-        .to_string();
+async fn did_doc(State(state): State<AppState>) -> Response {
+    match Did::parse(&state.did) {
+        Ok(did) => Json(hub_document(did, state.peer.secret())).into_response(),
+        Err(e) => {
+            tracing::error!("hub did `{}`: {e}", state.did);
+            (StatusCode::INTERNAL_SERVER_ERROR, "invalid hub identity").into_response()
+        }
+    }
+}
 
-    Json(DidDocument {
-        id: state.did.clone(),
-        verification_method: vec![VerificationMethod {
-            // `#key-0` is just a per-entry label (nothing references it).
-            id: format!("{}#key-0", state.did),
-            public_key_multibase: multibase,
-        }],
-    })
+/// The hub's own document: its iroh identity, dialed directly, and its
+/// X-Wing key. The
+/// hub is never a vault member; the KEM key is what a publisher seals
+/// the out-of-band detached share to when publishing a vault through
+/// the gateway.
+fn hub_document(did: Did, secret: &PrivateKey) -> DidDocument {
+    DidDocument::new(
+        did,
+        [(secret.public(), secret.signed_kem_key(), KeyReach::Peer)],
+    )
+    .expect("the hub signs its own KEM key")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hubs_own_document_carries_the_kem_key_publish_grants_seal_to() {
+        let hub = PrivateKey::generate();
+
+        let did = Did::parse("did:web:hub.example.com").unwrap();
+        let doc = hub_document(did.clone(), &hub);
+
+        // Alice's daemon reads the hub's node key and KEM key off it.
+        let json = serde_json::to_string(&doc).unwrap();
+        let read: DidDocument = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.id(), &did);
+        assert_eq!(read.first_key().sign_id(), hub.public());
+        assert_eq!(*read.first_key().kem_pk(), hub.kem().public());
+        assert!(json.contains("\"keyAgreement\""));
+    }
 }

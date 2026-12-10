@@ -66,6 +66,10 @@ understand its implementation, or apply a reusable engineering rule.
   Research and proposals must be clearly labeled.
 - **Keep concerns separated.** User workflows stay out of contributor docs;
   implementation details stay out of the public site.
+- **Draw diagrams in Mermaid.** Diagrams in `docs/` are Mermaid code blocks,
+  which GitHub renders: `stateDiagram-v2` for state machines, `flowchart` for
+  flows, `sequenceDiagram` for protocols. Do not add ASCII art. This applies
+  to new diagrams and to any diagram a change touches.
 - **Link instead of copying.** Link to source symbols and canonical docs rather
   than reproducing code or maintaining duplicate explanations.
 - **Update navigation.** Add new contributor docs to the relevant module index

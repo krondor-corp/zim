@@ -13,6 +13,84 @@ Vault authorization ultimately belongs to device keys.
 Sharing to an account DID resolves its current roster and grants access to each
 resolved device key. The account name itself is not a decryption key.
 
+## Key Agreement Keys
+
+Every device holds one 32-byte seed. Its Ed25519 identity key is that seed;
+its post-quantum key agreement key (X-Wing: X25519 combined with ML-KEM-768)
+is derived from the same seed, so nothing extra is stored or escrowed. The
+account's web key is one seed shared by every browser and the iOS app.
+
+The key agreement public key cannot be derived from the identity public key,
+so it is distributed, always signed by the identity key it belongs to:
+
+- **Hub enrollment** registers it. The hub checks the signature, stores it,
+  and publishes it in the account's `did:web` document under `keyAgreement`
+  and in the device roster. The hub's own document lists the hub's key.
+- **Pairing daemons** (`zim peers add`) pings the peer, takes the key from its
+  pong, checks the signature, and stores identity and key together in one
+  write. A peer can also be added with the key attached. A stored key always
+  has its key agreement key: if the peer is unreachable and no key is
+  attached, nothing is added.
+- **`did:web` resolution** returns each device's identity key paired with its
+  key agreement key and its **reach**: `peer` (dialed directly) or `relay`
+  (delivered to the named hub's key). Every listed device must have a key
+  agreement key that it signed, and a reach. An account's document has exactly
+  one relayed key. A
+  document that lists a device without it, or with an entry that does not
+  verify, is rejected as a whole; no device of that account is shared with.
+  The same goes for an entry no listed device signed, an entry named under a
+  DID other than the document's own, a document with no
+  devices, and a document carrying fields zim does not define: zim reads only
+  documents a zim hub wrote.
+
+### The peer book holds keys
+
+The specification, with its diagrams and numbered rules, is
+[architecture/identity/resolution](../architecture/identity/resolution.md).
+
+A daemon's peer book has one record per **key**, not per DID. Each record is
+the key's identity and key agreement key (verified together, written together),
+plus:
+
+- its **reach**: `Peer` (dial it) or `Relay { peer }` (push to that hub's key);
+- its **source**: `Peer` (the peer handed it to us, by pairing or attached to
+  `peers add`) or `Resolved { did }` (learned by resolving that `did:web`);
+- whether it is trusted, and the name the user gave it.
+
+An account is the set of keys resolved from its `did:web`. Removing an account
+removes every one of them. Finding the keys for a DID is tiered:
+
+1. The peer book. No network.
+2. Only if nothing is stored for the DID, and only for a `did:web`: resolve it
+   through its hub, verify it, and store it.
+
+So an account is resolved once, not on every share, and a daemon recognises a
+push from a stored key, or from the hub a stored key is reached through, from
+the book alone. Sharing with a stored account works while its hub is down.
+
+An account has exactly one relayed key, and the first resolution pins it. It
+never rotates. Dialed keys come and go: `zim hub peers sync` writes your own
+account's devices as keys resolved from your account, and adding an account
+again re-resolves its keys. If any such resolve returns a relayed key other
+than the pinned one, it fails (`ResolveError::WebKeyChanged`), nothing is
+stored, and nothing is sealed. The only way past it is to remove the account
+and add it again. A key already held as one account's is never taken over by
+another account's document.
+
+A bare `did:key` names an identity key and nothing else, so it is not
+something a vault can be shared to on its own. A daemon is shared with as a
+paired peer; an account is shared with by its `did:web`.
+
+Whoever seals to a key agreement key first verifies that signature against the
+identity they meant to share with. The hub passes keys on; it cannot substitute
+one for a device key it does not hold.
+
+That signature is Ed25519, so the binding is classical. An adversary able to
+forge Ed25519 signatures could substitute a key agreement key, but only as an
+active attack at the moment a vault is shared. It does not let anyone decrypt
+recorded traffic or stored data later. This is accepted until peer identities
+themselves are post-quantum.
+
 ## Enrollment And Sharing
 
 Hub enrollment proves that a device belongs to an authenticated account. Vault

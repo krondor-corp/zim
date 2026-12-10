@@ -19,7 +19,7 @@
 //!       |                          POST /auth/device/approve    |
 //!       |                                                       |
 //!       |   POST /api/v0/auth/device-code/poll                  |
-//!       |    { code, signature }                                |
+//!       |    { code, enroll: { signature, kem_key } }           |
 //!       |    signature = sign(code_bytes || pubkey_bytes)       |
 //!       | ----------------------------------------------------> |
 //!       | <----- 200 {ok}  /  202 pending  /  410 gone --------- |
@@ -42,6 +42,7 @@ use zim_crypto::PublicKey;
 use zim_api::hub::{DeviceCodePollBody, DeviceCodePollOk, DeviceCodeStart, DeviceCodeStartBody};
 
 use crate::database::models::{DeviceCodeGrant, PeerKind, UserPeer};
+use crate::http::api::body::ApiJson;
 use crate::http::auth::device::DEVICE_PATH;
 use crate::state::AppState;
 
@@ -54,15 +55,11 @@ pub fn router(state: AppState) -> Router<AppState> {
 
 async fn device_code_start(
     State(state): State<AppState>,
-    Json(body): Json<DeviceCodeStartBody>,
+    ApiJson(body): ApiJson<DeviceCodeStartBody>,
 ) -> Response {
-    // Validate the pubkey here so a malformed daemon gets a clear
-    // 400 instead of a silent mismatch at poll time.
-    if PublicKey::from_hex(body.pubkey.trim()).is_err() {
-        return (StatusCode::BAD_REQUEST, "invalid pubkey hex").into_response();
-    }
+    // A malformed pubkey never gets here: `ApiJson` answers it with 400.
     let label = body.label.trim();
-    match DeviceCodeGrant::create(body.pubkey.trim(), label, &state.db).await {
+    match DeviceCodeGrant::create(&body.pubkey.to_hex(), label, &state.db).await {
         Ok(grant) => {
             let base = state.auth.host_name.trim_end_matches('/');
             let url = format!("{base}{DEVICE_PATH}?code={}", grant.code());
@@ -83,7 +80,7 @@ async fn device_code_start(
 
 async fn device_code_poll(
     State(state): State<AppState>,
-    Json(body): Json<DeviceCodePollBody>,
+    ApiJson(body): ApiJson<DeviceCodePollBody>,
 ) -> Response {
     let code = body.code.trim();
     let grant = match DeviceCodeGrant::find(code, &state.db).await {
@@ -104,8 +101,8 @@ async fn device_code_poll(
 
     // Pending-signature status check: caller just wants to know
     // whether the grant has been approved yet. Don't enroll.
-    let Some(sig_hex) = body.signature.as_deref() else {
-        return (StatusCode::ACCEPTED, "approved; resend with signature").into_response();
+    let Some(enroll) = body.enroll else {
+        return (StatusCode::ACCEPTED, "approved; resend with enroll").into_response();
     };
 
     // Verify the daemon possesses the pubkey that was committed at
@@ -119,15 +116,18 @@ async fn device_code_poll(
             return (StatusCode::INTERNAL_SERVER_ERROR, "corrupt grant").into_response();
         }
     };
-    let sig_bytes = match decode_signature(sig_hex) {
-        Some(b) => b,
-        None => return (StatusCode::BAD_REQUEST, "invalid signature hex").into_response(),
-    };
     let mut payload = Vec::with_capacity(code.len() + 32);
     payload.extend_from_slice(code.as_bytes());
     payload.extend_from_slice(&pubkey.to_bytes());
-    if pubkey.verify_bytes(&payload, &sig_bytes).is_err() {
+    if pubkey.verify(&payload, &enroll.signature).is_err() {
         return (StatusCode::UNAUTHORIZED, "signature does not verify").into_response();
+    }
+
+    // The KEM key rides the same poll and must be signed by the same
+    // device key (see `devices::self_enroll`).
+    let kem_key = enroll.kem_key;
+    if kem_key.verify(&pubkey).is_err() {
+        return (StatusCode::UNAUTHORIZED, "kem_key is not signed by pubkey").into_response();
     }
 
     // Idempotent enrollment. If THIS user already owns this pubkey
@@ -138,11 +138,7 @@ async fn device_code_poll(
     match UserPeer::user_owns_pubkey(user_id, &pubkey, &state.db).await {
         Ok(true) => {
             let _ = DeviceCodeGrant::consume(code, &state.db).await;
-            return Json(DeviceCodePollOk {
-                ok: true,
-                pubkey: grant.pubkey_hex().to_string(),
-            })
-            .into_response();
+            return Json(DeviceCodePollOk { ok: true, pubkey }).into_response();
         }
         Ok(false) => {}
         Err(e) => {
@@ -153,7 +149,16 @@ async fn device_code_poll(
 
     let label = grant.label().trim();
     let label = (!label.is_empty()).then_some(label);
-    match UserPeer::create(user_id, &pubkey, label, PeerKind::Daemon, &state.db).await {
+    match UserPeer::create(
+        user_id,
+        &pubkey,
+        &kem_key,
+        label,
+        PeerKind::Daemon,
+        &state.db,
+    )
+    .await
+    {
         Ok(_) => {}
         Err(sqlx::Error::Database(e)) if e.message().contains("UNIQUE constraint failed") => {
             // Pubkey is claimed by a different user. Don't leak who.
@@ -173,19 +178,5 @@ async fn device_code_poll(
         pubkey = grant.pubkey_hex(),
         "device enrolled via device-code"
     );
-    Json(DeviceCodePollOk {
-        ok: true,
-        pubkey: grant.pubkey_hex().to_string(),
-    })
-    .into_response()
-}
-
-fn decode_signature(s: &str) -> Option<[u8; 64]> {
-    let s = s.trim();
-    if s.len() != 128 {
-        return None;
-    }
-    let mut out = [0u8; 64];
-    hex::decode_to_slice(s, &mut out).ok()?;
-    Some(out)
+    Json(DeviceCodePollOk { ok: true, pubkey }).into_response()
 }

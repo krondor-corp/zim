@@ -19,11 +19,9 @@ pub struct PingRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PingResponse {
-    /// DID we sent.
+    /// DID we sent. The connection is authenticated, so this is who
+    /// answered.
     pub peer: String,
-    /// What the remote claims their DID is. Should equal `peer`;
-    /// a mismatch means the address-book entry is stale.
-    pub peer_id_reported: String,
     pub version: String,
     pub uptime_secs: u64,
     /// Wall-clock round trip from "send" to "got reply", in ms.
@@ -48,26 +46,19 @@ pub async fn handler(
     // the peer over the existing sync ALPN. RTT is wall-clock from
     // call to reply; it captures TCP/QUIC connect + 1 round trip.
     let start = Instant::now();
-    let reply = state
+    // A pong whose KEM key the dialed identity did not sign is an error.
+    let (reply, _kem_pk) = state
         .peer()
         .coord()
-        .peer_sender()
-        .send_ping(peer, zim_peer::PingRequest)
+        .ping(peer)
         .await
         .map_err(|e| PingError::Send(e.to_string()))?;
     let rtt_ms = start.elapsed().as_millis() as u64;
-
-    // Reply's `peer_id` is a hex string today; re-wrap as a DID URL
-    // so the client compares DID-to-DID.
-    let reported_pk = zim_crypto::PublicKey::from_hex(&reply.peer_id)
-        .map_err(|e| PingError::Send(format!("remote sent malformed pubkey hex: {e}")))?;
-    let peer_id_reported = format!("did:key:{}", zim_did::did_key_encode(&reported_pk));
 
     Ok((
         http::StatusCode::OK,
         Json(PingResponse {
             peer: req.peer,
-            peer_id_reported,
             version: reply.version,
             uptime_secs: reply.uptime_secs,
             rtt_ms,

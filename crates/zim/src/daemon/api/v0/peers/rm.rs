@@ -4,6 +4,8 @@ use axum::Json;
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
 
+use zim_peer::{PeerEntry, PeerStore, PeerStoreError};
+
 use crate::daemon::api::client::ApiRequest;
 use crate::ServiceState;
 
@@ -15,29 +17,47 @@ pub struct RmRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RmResponse {
     pub nick: String,
-    /// DID URL of the removed peer.
-    pub did: String,
+    /// The `did:key` of every key removed.
+    pub removed: Vec<String>,
 }
 
 pub async fn handler(
     State(state): State<ServiceState>,
     Json(req): Json<RmRequest>,
 ) -> Result<impl IntoResponse, RmError> {
-    use zim_peer::{PeerStore, PeerStoreError};
-    let removed = match state.peers().remove(&req.nick).await {
-        Ok(entry) => entry,
-        Err(PeerStoreError::NotFound(n)) => return Err(RmError::NotFound(n)),
-        Err(e) => return Err(RmError::Storage(e.to_string())),
-    };
-    let did = removed.identity.to_string();
+    let removed = remove_named(state.peers(), &req.nick).await?;
     Ok((
         http::StatusCode::OK,
         Json(RmResponse {
             nick: req.nick,
-            did,
+            removed: removed.iter().map(|e| e.did().to_string()).collect(),
         }),
     )
         .into_response())
+}
+
+/// Remove every key called `nick`. A key resolved from an account
+/// takes the whole account with it: every key resolved from that DID
+/// goes, its pinned relayed key included, so the account can be added
+/// afresh.
+async fn remove_named<S: PeerStore>(store: &S, nick: &str) -> Result<Vec<PeerEntry>, RmError> {
+    let storage = |e: PeerStoreError<S::Error>| RmError::Storage(e.to_string());
+    let named = store.labelled(nick).await.map_err(storage)?;
+    if named.is_empty() {
+        return Err(RmError::NotFound(nick.to_string()));
+    }
+    let mut removed = Vec::new();
+    for entry in named {
+        // An earlier key's account may already have taken this one.
+        if removed.contains(&entry) {
+            continue;
+        }
+        match entry.account() {
+            Some(account) => removed.extend(store.remove_resolved(account).await.map_err(storage)?),
+            None => removed.push(store.remove(&entry.sign_id).await.map_err(storage)?),
+        }
+    }
+    Ok(removed)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -65,5 +85,61 @@ impl ApiRequest for RmRequest {
         client
             .post(base_url.join("/api/v0/peers/rm").unwrap())
             .json(&self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zim_crypto::PrivateKey;
+    use zim_did::{KeyReach, WebDid};
+    use zim_peer::{KeySource, SqlitePeerStore};
+
+    use super::*;
+
+    fn key(owner: &PrivateKey, label: &str, source: KeySource, reach: KeyReach) -> PeerEntry {
+        PeerEntry {
+            sign_id: owner.public(),
+            kem_pk: owner.kem().public(),
+            reach,
+            source,
+            trusted: false,
+            label: label.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn removing_bob_drops_every_key_resolved_from_his_account() {
+        let alice = SqlitePeerStore::in_memory().unwrap();
+        let hub = PrivateKey::generate().public();
+        let bob = KeySource::Resolved {
+            did: WebDid::parse("did:web:hub.example.com:u:bob").unwrap(),
+        };
+        let browser = PrivateKey::generate();
+        let laptop = PrivateKey::generate();
+        let carol = PrivateKey::generate();
+
+        // Alice's book: Bob's account (a relayed browser key and a
+        // dialed laptop), and Carol, paired directly.
+        let relay = KeyReach::Relay { peer: hub };
+        for entry in [
+            key(&browser, "bob", bob.clone(), relay),
+            key(&laptop, "bob", bob.clone(), KeyReach::Peer),
+            key(&carol, "carol", KeySource::Peer, KeyReach::Peer),
+        ] {
+            alice.upsert(entry).await.unwrap();
+        }
+
+        // `zim peers rm bob` takes both of his keys, pin included.
+        let removed = remove_named(&alice, "bob").await.unwrap();
+        assert_eq!(removed.len(), 2);
+        assert!(!alice.knows(&browser.public()).await.unwrap());
+        assert!(!alice.knows(&hub).await.unwrap());
+
+        // Carol is untouched, and Bob is no longer a name in the book.
+        assert!(alice.knows(&carol.public()).await.unwrap());
+        assert!(matches!(
+            remove_named(&alice, "bob").await,
+            Err(RmError::NotFound(_))
+        ));
     }
 }

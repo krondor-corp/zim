@@ -90,16 +90,28 @@ impl ApiClient {
             return Ok(format!("did:key:{}", zim_did::did_key_encode(&pk)));
         }
         let listing = self.call(PeersListRequest::default()).await?;
-        listing
+        let named: Vec<_> = listing
             .peers
             .into_iter()
-            .find(|p| p.nick == identifier)
-            .map(|p| p.did)
-            .ok_or_else(|| {
-                ApiError::HttpStatus(
-                    reqwest::StatusCode::NOT_FOUND,
-                    format!("no peer named '{identifier}'"),
-                )
-            })
+            .filter(|p| p.nick == identifier)
+            .collect();
+        // A nick names one key, or one account: every key resolved
+        // from the same `did:web`.
+        match named.as_slice() {
+            [] => Err(ApiError::HttpStatus(
+                reqwest::StatusCode::NOT_FOUND,
+                format!("no peer named '{identifier}'"),
+            )),
+            [key] => Ok(key.did.clone()),
+            [first, rest @ ..] => match &first.account {
+                Some(account) if rest.iter().all(|p| p.account.as_ref() == Some(account)) => {
+                    Ok(account.to_string())
+                }
+                _ => Err(ApiError::HttpStatus(
+                    reqwest::StatusCode::CONFLICT,
+                    format!("'{identifier}' names several peers: use a DID instead"),
+                )),
+            },
+        }
     }
 }

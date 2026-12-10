@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use zim_api::hub::{Device, DeviceKind};
 use zim_desktop_ipc::{cmd, BootInfo, Peer};
-use zim_did::Did;
+use zim_did::{Did, KeyReach};
 
 use crate::ipc::call0;
 
@@ -40,9 +40,11 @@ pub fn this_device() -> Option<Device> {
     let b = boot_info()?;
     Some(Device {
         pubkey: b.peer_id,
+        kem_key: b.kem_key,
         did: Some(Did::from_key(&b.peer_id)),
         label: Some("this device".into()),
         kind: DeviceKind::Daemon,
+        reach: KeyReach::Peer,
         created_at: None,
     })
 }

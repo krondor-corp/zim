@@ -21,7 +21,10 @@ therefore assumes each authorized device is trusted with full vault authority.
 
 ### Direct Peers
 
-New inbound vaults are gated through the local contact policy. Downloaded
+New inbound vaults are gated through the local peer book, which is read from
+storage and never the network. An account's relayed key is pinned when the
+account is first resolved: a later document naming a different one is refused
+rather than trusted. Downloaded
 history is checked through content hashes and manifest signatures. Existing
 vault announcements are accepted more broadly, but they do not bypass
 cryptographic history verification.

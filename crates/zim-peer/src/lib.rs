@@ -68,6 +68,9 @@ pub use messages::{
     PongReply, ProbeReply, ProbeRequest,
 };
 pub use peer::{Discovery, Peer, PeerBuilder, VaultListing, VaultLookupError};
-pub use peers::{MemoryPeerStore, PeerEntry, PeerStore, PeerStoreError, SqlitePeerStore};
+pub use peers::{
+    keys_for, refresh_account, write_account, KeySource, MemoryPeerStore, PeerEntry,
+    PeerLookupError, PeerStore, PeerStoreError, SqlitePeerStore,
+};
 pub use wire_protocol::{dispatch_request, PeerSender, WireReply, WireRequest};
 pub use zim_core::vault::{VaultError, VaultLog, VaultLogError};

@@ -31,7 +31,7 @@ categories.workspace = true
 default = []
 # Hub wire types + requests + `HubClient` + JWT minting. Off for consumers
 # that only speak the daemon RPC.
-hub = ["dep:zim-crypto", "dep:zim-did", "dep:zim-core", "dep:chrono", "dep:base64"]
+hub = ["dep:zim-crypto", "dep:zim-did", "dep:zim-core", "dep:chrono", "dep:base64", "dep:hex"]
 # Subject gates on top of `hub` — a feature is a *capability* (who speaks
 # these routes), never a client/server split: every enabled endpoint is
 # always the full definition (wire types + request impl).
@@ -63,6 +63,8 @@ chrono = { workspace = true, optional = true }
 # wasm-safe Instant for the resolver cache (std on native). Already in-tree.
 web-time = "1"
 base64 = { version = "0.22", optional = true }
+# hub feature — keys and signatures are hex on the wire.
+hex = { version = "0.4", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

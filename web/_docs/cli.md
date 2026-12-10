@@ -74,8 +74,22 @@ names instead of raw keys in `shares` and `sync`.
 zim peers add alice <pubkey>    # remember a peer under a nickname
 zim peers list                  # everyone this device knows
 zim peers ping alice            # round-trip: identity, version, RTT
-zim peers rm alice              # forget a nickname
+zim peers rm alice              # forget a peer and every key it has
 ```
+
+Adding a device asks it for its encryption key, so it has to be online
+at that moment. If it isn't, pass the key it reports along with it:
+`zim peers add alice <pubkey> --kem-key <key>`.
+
+Adding an account (`zim peers add bob did:web:hub.example.com:u:<account>`)
+saves its devices, so you can share with it later even when its hub is
+unreachable. Run it again to pick up devices the account has added since.
+The key an account uses in the browser never changes: if a hub ever presents
+a different one, zim refuses it and saves nothing. Only remove the account
+and add it again if you are sure it really was rebuilt.
+
+`zim peers list` shows one row per key: its nickname, how it is reached
+(directly, or through a hub), and the account it belongs to, if any.
 
 ## Hub
 

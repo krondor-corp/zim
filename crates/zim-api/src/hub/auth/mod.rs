@@ -15,6 +15,6 @@ pub mod me;
 
 pub use device_code::{
     DeviceCodePollBody, DeviceCodePollOk, DeviceCodePollRequest, DeviceCodeStart,
-    DeviceCodeStartBody, DeviceCodeStartRequest,
+    DeviceCodeStartBody, DeviceCodeStartRequest, Enrollment,
 };
 pub use me::{Me, MeRequest};

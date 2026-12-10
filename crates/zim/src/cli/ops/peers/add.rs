@@ -22,14 +22,17 @@ pub struct Add {
     /// DID URL of the peer (e.g. `did:key:z…`), or a 64-char hex
     /// pubkey (auto-promoted to `did:key:` for convenience).
     pub did: String,
-    /// Optional free-form note attached to the entry.
-    #[arg(long)]
-    pub notes: Option<String>,
-    /// Mark this contact trusted — auto-shared into the vaults you own.
-    /// Off by default: untrusted contacts are shareable but opt-in per
+    /// Mark this peer trusted — auto-shared into the vaults you own.
+    /// Off by default: untrusted peers are shareable but opt-in per
     /// vault.
     #[arg(long)]
     pub trust: bool,
+    /// The peer's signed KEM key (the `kem_key` its
+    /// `/_status/identity` reports), if you were given one. Without it
+    /// the daemon pings the peer for it, so the peer must be online.
+    // The key is base64url, which can begin with `-`.
+    #[arg(long, allow_hyphen_values = true)]
+    pub kem_key: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -44,6 +47,8 @@ pub enum AddError {
     Context(#[from] ContextError),
     #[error(transparent)]
     Api(#[from] ApiError),
+    #[error("invalid --kem-key: {0}")]
+    KemKey(#[from] zim_crypto::SignedError),
 }
 
 #[async_trait]
@@ -59,13 +64,14 @@ impl Op for Add {
     async fn run(&self, ctx: ApiContext) -> Result<Self::Output, Self::Error> {
         // resolve_peer handles the bare-hex → did:key promotion.
         let did = ctx.client.resolve_peer(&self.did).await?;
+        let kem_key = self.kem_key.as_deref().map(str::parse).transpose()?;
         let r = ctx
             .client
             .call(AddRequest {
                 nick: self.nick.clone(),
                 did,
                 trusted: self.trust,
-                notes: self.notes.clone(),
+                kem_key,
             })
             .await?;
         Ok(AddOutput {

@@ -26,7 +26,7 @@
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
-use zim_crypto::{PrivateKey, PublicKey};
+use zim_crypto::{KemPublicKey, PrivateKey, PublicKey};
 
 use crate::blobs::BlobsProvider;
 use crate::iroh::{Downloader, Endpoint, Shuffled};
@@ -358,14 +358,30 @@ where
         Ack
     }
 
-    /// Reply to `Ping`. Renders identity from our own keypair and
-    /// uptime from the start instant; no log / vault access.
+    /// Reply to `Ping`: our X-Wing public key, signed by our identity,
+    /// plus version and uptime. Public material — anyone who can dial
+    /// us may ask. No log / vault access.
     pub async fn handle_ping(&self, _sender: PublicKey, _req: PingRequest) -> PongReply {
         PongReply {
-            peer_id: self.secret.public().to_hex(),
+            kem_key: self.secret.signed_kem_key(),
             version: self.info.version.clone(),
             uptime_secs: self.info.started_at.elapsed().as_secs(),
         }
+    }
+
+    /// Ping `peer` and check that the KEM key in its pong was signed by
+    /// the identity we dialed. A pong that fails that is not a pong.
+    pub async fn ping(&self, peer: PublicKey) -> anyhow::Result<(PongReply, KemPublicKey)> {
+        let pong = self.peer_sender.send_ping(peer, PingRequest).await?;
+        let kem_pk = pong.kem_key.verify(&peer)?.clone();
+        Ok((pong, kem_pk))
+    }
+
+    /// `peer`'s X-Wing public key, from a verified [`ping`](Self::ping).
+    /// The result is safe to seal a share to, and to store with the
+    /// identity in its [`PeerEntry`](crate::PeerEntry).
+    pub async fn fetch_kem_key(&self, peer: PublicKey) -> anyhow::Result<KemPublicKey> {
+        Ok(self.ping(peer).await?.1)
     }
 
     pub async fn handle_ancestor(&self, _sender: PublicKey, req: AncestorRequest) -> AncestorReply {
@@ -1147,10 +1163,8 @@ impl PeerSender for MemoryPeerSender {
             .write()
             .await
             .push(SentMessage::Ping(peer_id, req));
-        Ok(PongReply {
-            peer_id: peer_id.to_hex(),
-            version: "memory-sender".into(),
-            uptime_secs: 0,
-        })
+        // The recorder holds no peer's secret, so it cannot sign the
+        // KEM key a pong carries.
+        Err(anyhow::anyhow!("memory sender holds no peer keys"))
     }
 }

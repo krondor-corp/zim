@@ -7,66 +7,32 @@
 //! know. The recipient is trivially ourselves, so it isn't checked —
 //! that distinction matters for the hub, not a single-identity daemon.
 
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use zim_crypto::PublicKey;
-use zim_did::DidResolver;
 use zim_peer::{AcceptPolicy, IncomingSync, PeerStore, SqlitePeerStore};
 
 pub struct ContactsAcceptPolicy {
     contacts: SqlitePeerStore,
-    resolver: Arc<dyn DidResolver>,
 }
 
 impl ContactsAcceptPolicy {
-    pub fn new(contacts: SqlitePeerStore, resolver: Arc<dyn DidResolver>) -> Self {
-        Self { contacts, resolver }
+    pub fn new(contacts: SqlitePeerStore) -> Self {
+        Self { contacts }
     }
 
-    /// Whether `sender` is in our contacts — DID-aware.
-    ///
-    /// Fast path is the store's own [`PeerStore::knows`] (a direct
-    /// pubkey match, covering `did:key` entries). A `did:web` entry
-    /// carries no inline pubkey, so we resolve it and match `sender`
-    /// against a resolved client or its `via` host — that's what lets a
-    /// daemon recognise its hub (`zim hub login` records the hub as a
-    /// `did:web`, and the hub dials from the key it resolves to).
-    /// Resolution only fires for hosted entries, on a new-vault push, so
-    /// it's cheap.
+    /// Whether `sender` is in our peer book: a key we paired with, a
+    /// key of an account we added, or the hub a stored key is reached
+    /// through (`zim hub login` also records the hub's own key). This
+    /// reads stored keys and never touches the network, however many
+    /// pushes arrive.
     async fn knows(&self, sender: &PublicKey) -> bool {
         match self.contacts.knows(sender).await {
-            Ok(true) => return true,
-            Ok(false) => {}
-            Err(e) => tracing::warn!(sender = %sender.to_hex(), "contacts knows() failed: {e}"),
-        }
-        let entries = match self.contacts.list().await {
-            Ok(entries) => entries,
+            Ok(known) => known,
             Err(e) => {
-                tracing::warn!(sender = %sender.to_hex(), "contacts list() failed: {e}");
-                return false;
-            }
-        };
-        for entry in entries {
-            // did:key entries were covered by `knows()`; only hosted
-            // (did:web) entries need resolution.
-            if entry.identity.pubkey().is_some() {
-                continue;
-            }
-            match zim_did::resolve_reaches(&entry.identity, &*self.resolver).await {
-                Ok(reaches) => {
-                    for r in &reaches {
-                        if &r.client == sender || r.via.as_ref().map(|(_, h)| h) == Some(sender) {
-                            return true;
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::debug!(peer = %entry.nick, "resolve contact for accept gate: {e}")
-                }
+                tracing::warn!(sender = %sender.to_hex(), "contacts knows() failed: {e}");
+                false
             }
         }
-        false
     }
 }
 
@@ -74,7 +40,7 @@ impl ContactsAcceptPolicy {
 impl AcceptPolicy for ContactsAcceptPolicy {
     async fn accept_blob(&self, sender: &PublicKey) -> bool {
         // Serve blobs only to contacts (DID-aware — a hosted contact
-        // matches via its resolved host key too). Known limitation: a
+        // matches via the hub its key is reached through too). Known limitation: a
         // co-shareholder we never added to the book is denied here and
         // falls back to fetching from the author or the hub — the
         // download path tries every provider and tolerates refusals.
@@ -109,7 +75,8 @@ impl AcceptPolicy for ContactsAcceptPolicy {
 mod tests {
     use super::*;
     use zim_crypto::PrivateKey;
-    use zim_did::{Did, StaticResolver};
+    use zim_did::{KeyReach, WebDid};
+    use zim_peer::{KeySource, PeerEntry};
 
     fn vault_id() -> zim_core::vault::VaultId {
         zim_core::vault::VaultId::from_hash(zim_core::linked_data::Hash::new(&[1u8; 32]))
@@ -124,34 +91,67 @@ mod tests {
         }
     }
 
+    fn key(owner: &PrivateKey, source: KeySource, reach: KeyReach) -> PeerEntry {
+        PeerEntry {
+            sign_id: owner.public(),
+            kem_pk: owner.kem().public(),
+            reach,
+            source,
+            trusted: false,
+            label: "friend".into(),
+        }
+    }
+
     #[tokio::test]
     async fn known_vault_is_accepted_even_from_a_stranger() {
-        let policy = ContactsAcceptPolicy::new(
-            SqlitePeerStore::in_memory().unwrap(),
-            Arc::new(StaticResolver::default()),
-        );
+        let policy = ContactsAcceptPolicy::new(SqlitePeerStore::in_memory().unwrap());
         let stranger = PrivateKey::generate().public();
         assert!(policy.accept_sync(&sync(stranger, true)).await);
     }
 
     #[tokio::test]
-    async fn new_vault_accepts_a_known_contact_rejects_a_stranger() {
-        let contacts = SqlitePeerStore::in_memory().unwrap();
-        let friend = PrivateKey::generate().public();
-        contacts
-            .upsert("friend", Did::from_key(&friend), false, None)
+    async fn new_vault_accepts_a_known_peer_rejects_a_stranger() {
+        let peers = SqlitePeerStore::in_memory().unwrap();
+        let friend = PrivateKey::generate();
+        peers
+            .upsert(key(&friend, KeySource::Peer, KeyReach::Peer))
             .await
             .unwrap();
-        let policy = ContactsAcceptPolicy::new(contacts, Arc::new(StaticResolver::default()));
+        let policy = ContactsAcceptPolicy::new(peers);
 
         assert!(
-            policy.accept_sync(&sync(friend, false)).await,
-            "a known contact bootstraps a new vault"
+            policy.accept_sync(&sync(friend.public(), false)).await,
+            "a known peer bootstraps a new vault"
         );
         let stranger = PrivateKey::generate().public();
         assert!(
             !policy.accept_sync(&sync(stranger, false)).await,
             "a stranger is dropped"
         );
+    }
+
+    #[tokio::test]
+    async fn bobs_hub_pushes_a_new_vault_and_alice_accepts_from_her_stored_keys() {
+        // Alice added Bob's account; it was resolved and stored then.
+        // The policy holds no resolver: there is nothing to ask.
+        let peers = SqlitePeerStore::in_memory().unwrap();
+        let hub = PrivateKey::generate().public();
+        let browser = PrivateKey::generate();
+        let laptop = PrivateKey::generate();
+        let bob = KeySource::Resolved {
+            did: WebDid::parse("did:web:hub.example.com:u:bob").unwrap(),
+        };
+        let relayed = key(&browser, bob.clone(), KeyReach::Relay { peer: hub });
+        peers.upsert(relayed).await.unwrap();
+        peers
+            .upsert(key(&laptop, bob, KeyReach::Peer))
+            .await
+            .unwrap();
+        let policy = ContactsAcceptPolicy::new(peers);
+
+        // A push from Bob's laptop, or from the hub his browser key is
+        // reached through.
+        assert!(policy.accept_sync(&sync(laptop.public(), false)).await);
+        assert!(policy.accept_sync(&sync(hub, false)).await);
     }
 }

@@ -4,6 +4,7 @@
 //! decryption happens on the hub. The browser is expected to fetch
 //! ciphertext (blobs, manifests) and walk it client-side via zim-wasm.
 
+pub mod body;
 pub mod v0;
 
 use axum::Router;

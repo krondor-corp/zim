@@ -1,6 +1,7 @@
 //! `GET /api/v0/devices` — the account's device roster.
 
 use serde::{Deserialize, Serialize};
+use zim_did::WebDid;
 
 use reqwest::{Client as HttpClient, RequestBuilder, Url};
 
@@ -10,6 +11,8 @@ use super::Device;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DevicesResponse {
+    /// The account these devices belong to.
+    pub account: WebDid,
     pub devices: Vec<Device>,
 }
 

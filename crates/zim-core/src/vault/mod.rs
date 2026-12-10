@@ -560,7 +560,7 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
     /// Walk the log backward from `from` (or current head) and
     /// return up to `limit` entries.
     ///
-    /// Plaintext metadata only — no decryption, so relays and the
+    /// Plaintext metadata only — no decryption, so hubs and the
     /// browser walk history the same way.
     pub async fn history(
         &self,

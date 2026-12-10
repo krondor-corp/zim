@@ -224,11 +224,10 @@ mod tests {
         Device {
             pubkey: key.public(),
             kem_key: key.signed_kem_key(),
-            did: None,
             label: Some(label.into()),
             kind: DeviceKind::Daemon,
             reach: KeyReach::Peer,
-            created_at: None,
+            created_at: chrono::Utc::now(),
         }
     }
 

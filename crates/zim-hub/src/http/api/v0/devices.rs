@@ -15,15 +15,14 @@
 //! gone: typing a hex pubkey doesn't prove possession and let
 //! anyone claim metadata visibility for any pubkey.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
-use zim_crypto::{KemPublicKey, PublicKey, Signed};
 
 use crate::database::models::{EnrollChallenge, PeerKind, UserPeer, UserPeerListItem};
+use crate::http::api::body::{ApiJson, KeyPath};
 use crate::http::auth::RequireUser;
 use crate::state::AppState;
 
@@ -38,20 +37,20 @@ pub fn router(state: AppState) -> Router<AppState> {
 
 // Wire types are shared: `zim_api::hub::{Device, DevicesResponse}`. This
 // route mirrors `zim_api::hub::DevicesRequest` (`GET /api/v0/devices`).
-use zim_api::hub::{Device, DevicesResponse};
+use zim_api::hub::{Device, DevicesResponse, EnrollChallenge as ChallengeReply, SelfEnrollBody};
+use zim_crypto::PublicKey;
 use zim_did::{KeyReach, WebDid};
 
-/// A stored peer as its wire row. A row whose key or kind doesn't parse
-/// can't be addressed by any client, so it is left out of the roster.
+/// A stored peer as its wire row. A row whose kind or timestamp doesn't
+/// parse can't be described to any client, so it is left out of the
+/// roster.
 ///
 /// A web key has no endpoint of its own: it is reached through this
 /// hub. Every other key is dialed.
 fn device_of(r: &UserPeerListItem, hub: PublicKey) -> Option<Device> {
-    let pubkey = r.peer_pubkey()?;
     let kind = r.peer_kind()?;
     Some(Device {
-        did: Some(zim_did::Did::from_key(&pubkey)),
-        pubkey,
+        pubkey: r.peer_pubkey(),
         kem_key: r.kem_key().clone(),
         label: r.label().map(str::to_string),
         reach: match kind {
@@ -60,8 +59,8 @@ fn device_of(r: &UserPeerListItem, hub: PublicKey) -> Option<Device> {
         },
         kind: kind.into(),
         created_at: chrono::NaiveDateTime::parse_from_str(r.created_at(), "%Y-%m-%dT%H:%M:%SZ")
-            .ok()
-            .map(|t| t.and_utc()),
+            .ok()?
+            .and_utc(),
     })
 }
 
@@ -92,12 +91,8 @@ async fn list(State(state): State<AppState>, RequireUser(user): RequireUser) -> 
 async fn remove(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
-    Path(pubkey): Path<String>,
+    KeyPath(pk): KeyPath,
 ) -> Response {
-    let pk = match PublicKey::from_hex(pubkey.trim()) {
-        Ok(p) => p,
-        Err(_) => return (StatusCode::BAD_REQUEST, "invalid pubkey hex").into_response(),
-    };
     match UserPeer::delete_for_user(user.id(), &pk, &state.db).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => (StatusCode::NOT_FOUND, "no such device").into_response(),
@@ -108,24 +103,22 @@ async fn remove(
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct ChallengeResponse {
-    /// 64-char lowercase hex. Sign `bytes_of(challenge) || bytes_of(pubkey)`
-    /// with the device's ed25519 private key.
-    pub challenge: String,
-    pub expires_at: String,
-}
-
 async fn enroll_challenge(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
 ) -> Response {
     match EnrollChallenge::create(user.id(), &state.db).await {
-        Ok(c) => Json(ChallengeResponse {
-            challenge: c.challenge_hex().to_string(),
-            expires_at: c.expires_at().to_string(),
-        })
-        .into_response(),
+        Ok(c) => match chrono::DateTime::parse_from_rfc3339(c.expires_at()) {
+            Ok(expires_at) => Json(ChallengeReply {
+                challenge: c.challenge_hex().to_string(),
+                expires_at: expires_at.with_timezone(&chrono::Utc),
+            })
+            .into_response(),
+            Err(e) => {
+                tracing::error!("enroll challenge expiry `{}`: {e}", c.expires_at());
+                (StatusCode::INTERNAL_SERVER_ERROR, "issue challenge").into_response()
+            }
+        },
         Err(e) => {
             tracing::error!("issue enroll challenge: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "issue challenge").into_response()
@@ -133,42 +126,15 @@ async fn enroll_challenge(
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct SelfEnrollBody {
-    /// 64-char lowercase hex of the device's ed25519 public key.
-    pub pubkey: String,
-    /// Free-form user label.
-    #[serde(default)]
-    pub label: String,
-    /// `"web"` or `"daemon"`.
-    pub kind: String,
-    /// The hex challenge from `GET /enroll-challenge`.
-    pub challenge: String,
-    /// 128-char lowercase hex of the ed25519 signature over
-    /// `challenge_bytes || pubkey_bytes`.
-    pub signature: String,
-    /// The device's X-Wing public key signed by `pubkey` — text form of
-    /// [`Signed<KemPublicKey>`]. Vault shares for this device are sealed to it.
-    pub kem_key: String,
-}
-
 async fn self_enroll(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
-    Json(body): Json<SelfEnrollBody>,
+    ApiJson(body): ApiJson<SelfEnrollBody>,
 ) -> Response {
-    // 1. Parse the kind. Reject unknown values rather than silently
-    //    coercing them so a malformed client gets a clear error.
-    let kind = match PeerKind::parse(body.kind.as_str()) {
-        Some(k) => k,
-        None => return (StatusCode::BAD_REQUEST, "kind must be 'web' or 'daemon'").into_response(),
-    };
-
-    // 2. Parse pubkey hex.
-    let pubkey = match PublicKey::from_hex(body.pubkey.trim()) {
-        Ok(p) => p,
-        Err(_) => return (StatusCode::BAD_REQUEST, "invalid pubkey hex").into_response(),
-    };
+    // 1–2. The key and the kind arrive typed: `ApiJson` has already
+    //    answered a malformed one with 400.
+    let kind = PeerKind::from(body.kind);
+    let pubkey = body.pubkey;
 
     // 3. Look up the challenge bound to this user, verify it's
     //    still live. `None` covers missing/expired/wrong-user — we
@@ -196,27 +162,20 @@ async fn self_enroll(
     //    `challenge_bytes || pubkey_bytes`. Same byte layout the
     //    browser-side `device-setup.js` and the future daemon CLI
     //    will use.
-    let sig_bytes = match decode_signature(&body.signature) {
-        Some(b) => b,
-        None => return (StatusCode::BAD_REQUEST, "invalid signature hex").into_response(),
-    };
     let mut payload = Vec::with_capacity(challenge_bytes.len() + 32);
     payload.extend_from_slice(&challenge_bytes);
     payload.extend_from_slice(&pubkey.to_bytes());
-    if pubkey.verify_bytes(&payload, &sig_bytes).is_err() {
+    if pubkey.verify(&payload, &body.signature).is_err() {
         return (StatusCode::UNAUTHORIZED, "signature does not verify").into_response();
     }
 
     // 4b. The KEM key must be signed by the same device key — the hub
     //     stores and republishes it, and never vouches for one it has
     //     not checked.
-    let kem_key = match body.kem_key.parse::<Signed<KemPublicKey>>() {
-        Ok(k) if k.verify(&pubkey).is_ok() => k,
-        Ok(_) => {
-            return (StatusCode::UNAUTHORIZED, "kem_key is not signed by pubkey").into_response()
-        }
-        Err(_) => return (StatusCode::BAD_REQUEST, "invalid kem_key").into_response(),
-    };
+    let kem_key = body.kem_key;
+    if kem_key.verify(&pubkey).is_err() {
+        return (StatusCode::UNAUTHORIZED, "kem_key is not signed by pubkey").into_response();
+    }
 
     // 5. Idempotent path: if THIS user already has THIS pubkey
     //    enrolled, treat the call as a successful no-op. Lets
@@ -278,14 +237,4 @@ async fn self_enroll(
         "device enrolled"
     );
     StatusCode::CREATED.into_response()
-}
-
-fn decode_signature(s: &str) -> Option<[u8; 64]> {
-    let s = s.trim();
-    if s.len() != 128 {
-        return None;
-    }
-    let mut out = [0u8; 64];
-    hex::decode_to_slice(s, &mut out).ok()?;
-    Some(out)
 }

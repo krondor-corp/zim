@@ -2,7 +2,7 @@
 //!
 //! Plaintext metadata only: walks the [`VaultLog`] backward from a given
 //! height and returns one `HistoryEntry` per step. Manifest decryption
-//! is **not** required — relays, the browser, and the daemon all use
+//! is **not** required — hubs, the browser, and the daemon all use
 //! the same walker.
 
 use serde::Serialize;

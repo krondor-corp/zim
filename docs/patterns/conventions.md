@@ -626,7 +626,7 @@ When adding a new domain type that needs SQLite storage, create a wrapper in `da
 
 ### Wire Types Carry Domain Types
 
-The same rule holds for the shared HTTP wire types in `zim-api` (e.g. `hub::Device`, `hub::VaultItem`): fields are domain types (`PublicKey`, `Did`, `VaultId`, an enum for a closed set of tags), not `String`. When the domain type's default serde is not the established JSON, give the field an explicit `#[serde(with = ...)]` module (see `zim-api/src/hub/wire.rs`) so the JSON stays byte-identical, and pin it with a round-trip test.
+The same rule holds for the shared HTTP wire types in `zim-api` (e.g. `hub::Device`, `hub::VaultItem`): fields are domain types (`PublicKey`, `Did`, `VaultId`, an enum for a closed set of tags), not `String`. When the domain type's default serde is not the established JSON, give the field an explicit `#[serde(with = ...)]` module (see `zim-api/src/hub/wire.rs`) so the JSON stays byte-identical, and pin it with a round-trip test. A hub handler reads such a body through `ApiJson` (and a key in the path through `KeyPath`), both in `zim-hub/src/http/api/body.rs`: a malformed identifier is a `400` at the boundary, and the handler never parses one by hand. A field the sender always sends is required: no `Option`, `#[serde(default)]` or empty-string stand-in kept for an older peer, and nothing on the wire that the reader can derive (a device's `did:key` comes from its `pubkey`).
 
 ### D-Wrappers Are for Ser/De Only
 

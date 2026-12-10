@@ -29,7 +29,7 @@ use crate::util::origin;
 pub struct HubBackend {
     /// New vaults are shared with all of this user's devices.
     user_id: String,
-    /// The account `did:web` the web key is (empty from an older hub).
+    /// The account `did:web` the web key is.
     did: String,
 }
 
@@ -37,7 +37,7 @@ impl HubBackend {
     pub fn new(me: &Me) -> Self {
         Self {
             user_id: me.user_id.clone(),
-            did: me.did.clone(),
+            did: me.did.to_string(),
         }
     }
 }
@@ -66,7 +66,7 @@ impl Backend for HubBackend {
     }
 
     async fn own_did(&self) -> Option<String> {
-        (!self.did.is_empty()).then(|| self.did.clone())
+        Some(self.did.clone())
     }
 
     async fn open(&self, id: VaultId) -> Result<Rc<dyn OpenVault>, String> {

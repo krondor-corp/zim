@@ -37,7 +37,7 @@ cargo run --bin zim -- init
 # Start the daemon
 cargo run --bin zim -- daemon run
 
-# Start zim-hub (gateway/relay)
+# Start zim-hub (gateway/mirror)
 make hub
 
 # Whole dev stack in tmux: 2 daemons + hub + minio + fixtures + enroll

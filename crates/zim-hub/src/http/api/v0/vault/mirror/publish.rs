@@ -10,12 +10,12 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use zim_api::hub::PublishBody;
 use zim_core::vault::VaultId;
 use zim_peer::{Effect, VaultLog};
 
 use crate::database::models::{PeerKind, UserPeer, VaultMirror};
+use crate::http::api::body::ApiJson;
 use crate::http::auth::RequireUser;
 use crate::http::gateway::open_grant;
 use crate::state::AppState;
@@ -24,7 +24,7 @@ pub async fn handler(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
     Path(vault_id): Path<VaultId>,
-    Json(body): Json<PublishBody>,
+    ApiJson(body): ApiJson<PublishBody>,
 ) -> Response {
     // A vault the hub already holds is checked now: the share must
     // resolve a head for the hub, and the caller must be a member in
@@ -72,9 +72,7 @@ async fn pull_from_daemons(state: &AppState, user_id: uuid::Uuid, vault_id: Vaul
         if device.peer_kind() != Some(PeerKind::Daemon) {
             continue;
         }
-        let Some(peer_id) = device.peer_pubkey() else {
-            continue;
-        };
+        let peer_id = device.peer_pubkey();
         if let Err(e) = state
             .peer
             .coord()

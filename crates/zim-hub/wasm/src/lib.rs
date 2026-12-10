@@ -201,13 +201,16 @@ pub fn sign_approval(
     })
 }
 
-/// Sign a device-enrolment challenge — the possession proof the hub's
-/// `/api/v0/devices/self` endpoint verifies. Signs
-/// `challenge_bytes || session_pubkey_bytes` with the loaded session key;
-/// `challenge_hex` is the hub-issued challenge. Returns hex(signature).
-#[wasm_bindgen(js_name = signEnrollChallenge)]
-pub fn sign_enroll_challenge(challenge_hex: &str) -> Result<String, JsError> {
-    let mut msg = hex::decode(challenge_hex)
+/// The loaded session key's enrolment as the account's web key: the
+/// body the hub's `/api/v0/devices/self` endpoint verifies. The
+/// possession proof signs `challenge_bytes || session_pubkey_bytes`;
+/// `challenge` is the hub-issued hex challenge. The key's signed X-Wing
+/// public key rides along so others can seal vault shares to it.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn session_web_enrollment(
+    challenge: String,
+) -> Result<zim_api::hub::SelfEnrollBody, JsError> {
+    let mut msg = hex::decode(&challenge)
         .map_err(|e| JsError::new(&format!("invalid challenge hex: {e}")))?;
     SESSION_KEY.with(|cell| {
         let borrow = cell.borrow();
@@ -215,21 +218,15 @@ pub fn sign_enroll_challenge(challenge_hex: &str) -> Result<String, JsError> {
             .as_ref()
             .ok_or_else(|| JsError::new("no session key loaded; call generateKey first"))?;
         msg.extend_from_slice(&key.public().to_bytes());
-        Ok(hex::encode(key.sign(&msg).to_bytes()))
-    })
-}
-
-/// The session key's X-Wing public key signed by its Ed25519 identity
-/// (`Signed<KemPublicKey>` text form) — registered with the hub at enrolment so
-/// others can seal vault shares to this account's web key.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn session_signed_kem_key() -> Result<String, JsError> {
-    SESSION_KEY.with(|cell| {
-        let borrow = cell.borrow();
-        let key = borrow
-            .as_ref()
-            .ok_or_else(|| JsError::new("no session key loaded; call generateKey first"))?;
-        Ok(key.signed_kem_key().to_string())
+        Ok(zim_api::hub::SelfEnrollBody {
+            pubkey: key.public(),
+            // The web key is the account's master identity: no label.
+            label: String::new(),
+            kind: zim_api::hub::DeviceKind::Web,
+            signature: key.sign(&msg),
+            challenge,
+            kem_key: key.signed_kem_key(),
+        })
     })
 }
 

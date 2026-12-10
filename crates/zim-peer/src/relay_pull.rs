@@ -1,4 +1,4 @@
-//! Log-only chain pull for relay-mode peers (hubs, future browser
+//! Log-only chain pull for mirroring peers (hubs, future browser
 //! mirrors).
 //!
 //! What a peer that is not a member of the vault does with a pushed

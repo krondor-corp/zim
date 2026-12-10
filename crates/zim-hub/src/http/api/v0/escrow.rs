@@ -15,12 +15,15 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use base64::engine::general_purpose::STANDARD as B64;
-use base64::Engine as _;
-use serde::{Deserialize, Serialize};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+// Shared wire types: mirrored by `zim_api::hub::escrow`'s requests.
+use zim_api::hub::{EscrowBlob, EscrowListItem, PutEscrowBody};
+use zim_did::DidUrl;
 
 use crate::access::can_access_escrow_did;
 use crate::database::models::EscrowedKey;
+use crate::http::api::body::ApiJson;
 use crate::http::auth::RequireUser;
 use crate::state::AppState;
 
@@ -31,22 +34,38 @@ pub fn router(state: AppState) -> Router<AppState> {
         .with_state(state)
 }
 
-#[derive(Debug, Serialize)]
-pub struct EscrowListItem {
-    pub did: String,
-    pub created_at: String,
+/// A stored timestamp (SQLite `strftime`, RFC 3339) as its wire type.
+fn stored_at(row: &EscrowedKey) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(row.created_at())
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
 }
 
-/// Fragments escrowed by the signed-in user. The recovery path on a
+/// A stored row as its wire blob. `None` when the row holds something
+/// the wire types cannot express (a DID with no fragment, an unknown
+/// wrap scheme): that row was not written through this API.
+fn blob_of(row: &EscrowedKey) -> Option<EscrowBlob> {
+    Some(EscrowBlob {
+        did: row.did_fragment().parse().ok()?,
+        salt: row.salt().to_vec(),
+        kdf: row.kdf().parse().ok()?,
+        wrapped_secret: row.wrapped_secret().to_vec(),
+        created_at: stored_at(row)?,
+    })
+}
+
+/// DIDs escrowed by the signed-in user. The recovery path on a
 /// fresh browser: list → pick → `GET /?did=…` → unwrap locally.
-/// Only fragments + timestamps — never the wrapped blobs in bulk.
+/// Only DIDs + timestamps — never the wrapped blobs in bulk.
 async fn list(State(state): State<AppState>, RequireUser(user): RequireUser) -> Response {
     match EscrowedKey::list_for_user(user.id(), &state.db).await {
         Ok(rows) => Json(
             rows.iter()
-                .map(|r| EscrowListItem {
-                    did: r.did_fragment().to_string(),
-                    created_at: r.created_at().to_string(),
+                .filter_map(|r| {
+                    Some(EscrowListItem {
+                        did: r.did_fragment().parse().ok()?,
+                        created_at: stored_at(r)?,
+                    })
                 })
                 .collect::<Vec<_>>(),
         )
@@ -60,19 +79,8 @@ async fn list(State(state): State<AppState>, RequireUser(user): RequireUser) -> 
 
 #[derive(Debug, Deserialize)]
 pub struct EscrowQuery {
-    /// Fully-qualified DID with verification-method fragment.
-    pub did: String,
-}
-
-/// Wire shape for both `PUT` requests and `GET` responses. Binary
-/// fields are base64-encoded so the payload stays JSON.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct EscrowBlob {
-    pub did: String,
-    pub salt: String,
-    pub kdf: String,
-    pub wrapped_secret: String,
-    pub created_at: String,
+    /// The escrowed key's DID URL, fragment included.
+    pub did: DidUrl,
 }
 
 async fn fetch(
@@ -80,22 +88,22 @@ async fn fetch(
     RequireUser(user): RequireUser,
     Query(q): Query<EscrowQuery>,
 ) -> Response {
-    if !can_access_escrow_did(&user, &q.did) {
+    let did = q.did.to_string();
+    if !can_access_escrow_did(&user, &did) {
         // 404 (not 403) to avoid confirming the row exists.
         return (StatusCode::NOT_FOUND, "no escrow").into_response();
     }
-    match EscrowedKey::find(&q.did, &state.db).await {
-        Ok(Some(row)) => Json(EscrowBlob {
-            did: row.did_fragment().to_string(),
-            salt: B64.encode(row.salt()),
-            kdf: row.kdf().to_string(),
-            wrapped_secret: B64.encode(row.wrapped_secret()),
-            created_at: row.created_at().to_string(),
-        })
-        .into_response(),
+    match EscrowedKey::find(&did, &state.db).await {
+        Ok(Some(row)) => match blob_of(&row) {
+            Some(blob) => Json(blob).into_response(),
+            None => {
+                tracing::error!("escrow row {did} is not a valid blob");
+                (StatusCode::INTERNAL_SERVER_ERROR, "escrow lookup failed").into_response()
+            }
+        },
         Ok(None) => (StatusCode::NOT_FOUND, "no escrow").into_response(),
         Err(e) => {
-            tracing::warn!("escrow find {}: {e}", q.did);
+            tracing::warn!("escrow find {did}: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "escrow lookup failed").into_response()
         }
     }
@@ -104,32 +112,29 @@ async fn fetch(
 async fn put_(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
-    Json(body): Json<EscrowBlob>,
+    ApiJson(body): ApiJson<PutEscrowBody>,
 ) -> Response {
-    if !can_access_escrow_did(&user, &body.did) {
+    // The DID, the bytes and the wrap scheme arrive typed: `ApiJson`
+    // has already answered a malformed one with 400.
+    let did = body.did.to_string();
+    if !can_access_escrow_did(&user, &did) {
         return (StatusCode::FORBIDDEN, "not your did").into_response();
     }
-    let salt = match B64.decode(body.salt.as_bytes()) {
-        Ok(s) => s,
-        Err(_) => return (StatusCode::BAD_REQUEST, "salt is not valid base64").into_response(),
-    };
-    let wrapped_secret = match B64.decode(body.wrapped_secret.as_bytes()) {
-        Ok(s) => s,
-        Err(_) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                "wrapped_secret is not valid base64",
-            )
-                .into_response()
-        }
-    };
-    match EscrowedKey::create(&body.did, &salt, &body.kdf, &wrapped_secret, &state.db).await {
+    let stored = EscrowedKey::create(
+        &did,
+        &body.salt,
+        body.kdf.as_str(),
+        &body.wrapped_secret,
+        &state.db,
+    )
+    .await;
+    match stored {
         Ok(_) => StatusCode::CREATED.into_response(),
         Err(sqlx::Error::Database(e)) if is_unique_violation(&*e) => {
             (StatusCode::CONFLICT, "already escrowed").into_response()
         }
         Err(e) => {
-            tracing::warn!("escrow put {}: {e}", body.did);
+            tracing::warn!("escrow put {did}: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "escrow put failed").into_response()
         }
     }
@@ -140,14 +145,15 @@ async fn delete_(
     RequireUser(user): RequireUser,
     Query(q): Query<EscrowQuery>,
 ) -> Response {
-    if !can_access_escrow_did(&user, &q.did) {
+    let did = q.did.to_string();
+    if !can_access_escrow_did(&user, &did) {
         return (StatusCode::NOT_FOUND, "no escrow").into_response();
     }
-    match EscrowedKey::delete(&q.did, &state.db).await {
+    match EscrowedKey::delete(&did, &state.db).await {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => (StatusCode::NOT_FOUND, "no escrow").into_response(),
         Err(e) => {
-            tracing::warn!("escrow delete {}: {e}", q.did);
+            tracing::warn!("escrow delete {did}: {e}");
             (StatusCode::INTERNAL_SERVER_ERROR, "escrow delete failed").into_response()
         }
     }

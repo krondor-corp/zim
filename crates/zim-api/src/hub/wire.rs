@@ -36,47 +36,38 @@ pub mod signature_hex {
     }
 }
 
-/// `Option<Did>` where `""` means `None` (older hubs send no DID).
-pub mod empty_is_none {
-    use serde::{Deserialize, Deserializer, Serializer};
-    use zim_did::Did;
-
-    pub fn serialize<S: Serializer>(did: &Option<Did>, s: S) -> Result<S::Ok, S::Error> {
-        match did {
-            Some(did) => s.serialize_str(&did.to_string()),
-            None => s.serialize_str(""),
-        }
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Did>, D::Error> {
-        let raw = String::deserialize(d)?;
-        if raw.is_empty() {
-            return Ok(None);
-        }
-        Did::parse(&raw).map(Some).map_err(serde::de::Error::custom)
-    }
-}
-
-/// `Option<DateTime<Utc>>` as RFC 3339 (`2026-01-02T03:04:05Z`, the
-/// hub's SQLite `strftime` format); `""` means `None`.
+/// `DateTime<Utc>` as RFC 3339 (`2026-01-02T03:04:05Z`, the hub's
+/// SQLite `strftime` format).
 pub mod timestamp {
     use chrono::{DateTime, Utc};
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer>(at: &Option<DateTime<Utc>>, s: S) -> Result<S::Ok, S::Error> {
-        match at {
-            Some(at) => s.collect_str(&at.format("%Y-%m-%dT%H:%M:%SZ")),
-            None => s.serialize_str(""),
-        }
+    pub fn serialize<S: Serializer>(at: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(&at.format("%Y-%m-%dT%H:%M:%SZ"))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<DateTime<Utc>, D::Error> {
         let raw = String::deserialize(d)?;
-        if raw.is_empty() {
-            return Ok(None);
-        }
         DateTime::parse_from_rfc3339(&raw)
-            .map(|at| Some(at.with_timezone(&Utc)))
+            .map(|at| at.with_timezone(&Utc))
             .map_err(serde::de::Error::custom)
+    }
+}
+
+/// Bytes as unpadded base64url.
+pub mod bytes_b64url {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine as _;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let raw = String::deserialize(d)?;
+        URL_SAFE_NO_PAD
+            .decode(raw)
+            .map_err(|_| serde::de::Error::custom("not unpadded base64url"))
     }
 }

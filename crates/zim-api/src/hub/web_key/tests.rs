@@ -105,7 +105,7 @@ impl FakeHub {
 
     fn write_head(&self, body: &[u8]) -> Result<Bytes, TransportError> {
         let body: WriteHeadBody = serde_json::from_slice(body).unwrap();
-        let hash: Hash = body.manifest_hash.parse().map_err(|_| status(400))?;
+        let hash = body.manifest_hash;
         let mut state = self.state.lock().unwrap();
         let blob = state.blobs.get(&hash).ok_or_else(|| status(404))?;
         let manifest = Manifest::decode(blob).map_err(|_| status(400))?;
@@ -121,7 +121,7 @@ impl FakeHub {
         }
         let head = Head::new(Link::new(LD_CBOR_CODEC, hash), manifest.height());
         state.entries.push((head, previous));
-        json(&serde_json::json!({ "hash": body.manifest_hash, "height": manifest.height() }))
+        json(&serde_json::json!({ "hash": hash, "height": manifest.height() }))
     }
 }
 
@@ -146,9 +146,7 @@ impl Transport for FakeHub {
                 let hash = Hash::new(body);
                 let mut state = self.state.lock().unwrap();
                 state.blobs.insert(hash, body.to_vec());
-                json(&WriteBlobResponse {
-                    hash: hash.to_hex(),
-                })
+                json(&WriteBlobResponse { hash })
             }
             (Method::GET, ["api", "v0", "vaults", _, "heads"]) => {
                 if self.state.lock().unwrap().entries.is_empty() {

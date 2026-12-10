@@ -43,7 +43,7 @@ From the browser, use the vault's details panel to see and manage
 shareholders.
 
 Once added, the vault syncs to them automatically over the peer-to-peer
-transport — directly when you're both online, relayed through a hub when
+transport — directly when you're both online, by way of a hub when
 one of you isn't. They open it like any other vault.
 
 A vault's name is yours alone: it isn't part of the vault and isn't shared.

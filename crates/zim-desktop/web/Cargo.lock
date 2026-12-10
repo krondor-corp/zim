@@ -3403,6 +3403,7 @@ name = "zim-desktop-web"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "console_error_panic_hook",
  "js-sys",
  "serde",

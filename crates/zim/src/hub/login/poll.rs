@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use zim_api::hub::{DeviceCodePollOk, DeviceCodePollRequest, Enrollment};
+use zim_api::hub::{DeviceCodePollOk, DeviceCodePollRequest};
 use zim_api::{ApiRequest, Client};
 use zim_crypto::PrivateKey;
 
@@ -23,16 +23,14 @@ pub(super) async fn until_enrolled(
 
     // The possession proof is fixed for the life of the loop — sign once,
     // send it on every poll. Payload is `code_bytes || pubkey_bytes`; the
-    // hub rejects any approved-grant poll that doesn't carry it.
+    // hub takes no poll without it.
     let mut payload = Vec::with_capacity(code.len() + 32);
     payload.extend_from_slice(code.as_bytes());
     payload.extend_from_slice(&pubkey.to_bytes());
     // Registered in the same poll: the X-Wing key vault shares for this
     // daemon are sealed to, signed by its identity key.
-    let enroll = Enrollment {
-        signature: secret.sign(&payload),
-        kem_key: secret.signed_kem_key(),
-    };
+    let signature = secret.sign(&payload);
+    let kem_key = secret.signed_kem_key();
 
     loop {
         if Instant::now() >= deadline {
@@ -42,7 +40,8 @@ pub(super) async fn until_enrolled(
         // with a non-JSON body, and the status is the answer.
         let res = DeviceCodePollRequest {
             code: code.to_string(),
-            enroll: Some(enroll.clone()),
+            signature,
+            kem_key: kem_key.clone(),
         }
         .build_request(client.base(), client.http())
         .send()

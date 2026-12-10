@@ -25,9 +25,8 @@
 //! already speak raw 32-byte ed25519 pubkeys everywhere else and don't
 //! want a parallel encoding.
 //!
-//! (The browser wasm SDK mints the same format inline — it needs
-//! `js_sys::Date` for time, where `chrono::Utc::now` can't run — so the
-//! tests here are the reference its output must match.)
+//! (The browser wasm SDK mints through [`mint_at_time`]: it reads the
+//! clock from `js_sys::Date`, where `chrono::Utc::now` can't run.)
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -52,7 +51,12 @@ const CLOCK_SKEW_SECS: i64 = 30;
 /// URL through verbatim — e.g. `hub-session.json`'s `hub_url` — without
 /// a trailing-slash mismatch against the verifier's configured value.
 pub fn mint(secret: &PrivateKey, aud: &str) -> String {
-    let now = chrono::Utc::now().timestamp();
+    mint_at_time(secret, aud, chrono::Utc::now().timestamp())
+}
+
+/// [`mint`] for a caller that brings its own clock (`now`, Unix
+/// seconds): the browser, where the system clock is `js_sys::Date`.
+pub fn mint_at_time(secret: &PrivateKey, aud: &str, now: i64) -> String {
     mint_at(secret, aud, now, now + TTL_SECS)
 }
 

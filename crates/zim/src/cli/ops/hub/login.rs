@@ -46,8 +46,7 @@ pub struct Login {
     pub label: Option<String>,
 
     /// Nickname for the hub in the local peer book. Existing entry
-    /// is overwritten so a re-login redirects future `relays add
-    /// <nick>` calls.
+    /// is overwritten, so a re-login points the nick at the new hub.
     #[arg(long, default_value = "hub")]
     pub nick: String,
 

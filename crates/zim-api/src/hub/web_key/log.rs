@@ -66,7 +66,7 @@ impl<T: Transport> VaultLog for HubVaultLog<T> {
     ) -> LogResult<()> {
         let req = WriteHeadRequest {
             vault_id: id,
-            manifest_hash: current.hash().to_hex(),
+            manifest_hash: current.hash(),
         };
         call(&self.transport, req).await?;
         Ok(())

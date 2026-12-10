@@ -17,6 +17,7 @@ pub mod blob;
 pub mod client;
 pub mod devices;
 pub mod did_doc;
+pub mod escrow;
 pub mod jwt;
 // `/api/v0/vaults/{id}/mirror` — publishing through the gateway. Its own
 // subject, not `vault`: daemons speak it, and they never speak the mirror
@@ -36,11 +37,18 @@ pub mod web_key;
 pub use admin::{AdminActionRequest, AdminUser, AdminUsers, AdminUsersRequest};
 pub use auth::{
     DeviceCodePollBody, DeviceCodePollOk, DeviceCodePollRequest, DeviceCodeStart,
-    DeviceCodeStartBody, DeviceCodeStartRequest, Enrollment, Me, MeRequest,
+    DeviceCodeStartBody, DeviceCodeStartRequest, Me, MeRequest,
 };
 pub use client::HubClient;
-pub use devices::{Device, DeviceKind, DevicesRequest, DevicesResponse, RemoveDeviceRequest};
+pub use devices::{
+    Device, DeviceKind, DevicesRequest, DevicesResponse, EnrollChallenge, EnrollChallengeRequest,
+    RemoveDeviceRequest, SelfEnrollBody, SelfEnrollRequest,
+};
 pub use did_doc::{DidDoc, DidDocRequest};
+pub use escrow::{
+    EscrowBlob, EscrowListItem, GetEscrowRequest, Kdf, ListEscrowRequest, PutEscrowBody,
+    PutEscrowRequest,
+};
 pub use mirror::{
     PublicationRequest, PublicationResponse, PublishBody, PublishRequest, UnpublishRequest,
 };

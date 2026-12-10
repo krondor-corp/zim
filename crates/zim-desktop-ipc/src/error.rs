@@ -40,6 +40,10 @@ pub enum CommandError {
     /// DID that doesn't parse).
     #[error("the zim daemon sent something this app can't read: {0}")]
     Garbled(String),
+    /// The daemon was built without filesystem mounting (no `fuse`
+    /// feature).
+    #[error("this zim daemon can't mount vaults: it was built without filesystem support")]
+    MountsUnavailable,
     /// The daemon couldn't be reached at all.
     #[error("could not reach the zim daemon: {0}")]
     Unreachable(String),

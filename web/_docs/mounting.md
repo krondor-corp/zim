@@ -29,6 +29,13 @@ The mountpoint is created if it doesn't exist. The daemon must be
 running. The vault now appears as a normal folder — edit it with any
 tool.
 
+## From the desktop app
+
+In the [desktop app]({{ '/docs/install/' | relative_url }}#desktop-app), open
+**Settings → Mounts**. Pick a vault, choose a folder, and click **Mount**.
+Each mount in the list can be stopped, started again, set read-only, set to
+mount when the daemon starts, or removed. The daemon still needs FUSE (above).
+
 ## Manage mounts
 
 ```bash

@@ -106,7 +106,7 @@ The daemon listens on `127.0.0.1:17171` — loopback only. Override the port in 
 ## Desktop app
 
 The desktop app is a window onto the daemon running on your machine: browse,
-edit and publish your vaults without the terminal. It doesn't include a
+edit, publish and mount your vaults without the terminal. It doesn't include a
 daemon of its own, so install the CLI and start the daemon as a service
 first (above).
 

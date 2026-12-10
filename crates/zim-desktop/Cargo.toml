@@ -13,6 +13,8 @@ description = "Tauri 2 desktop shell: the hub SPA over the local zim daemon's HT
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+# The folder picker for a new mount.
+tauri-plugin-dialog = "2"
 thiserror = "1.0"
 tokio = { version = "1.0", features = ["full"] }
 url = "2.5"

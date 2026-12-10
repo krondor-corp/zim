@@ -16,9 +16,11 @@ use serde::{Deserialize, Serialize};
 
 mod error;
 mod headers;
+mod mounts;
 
 pub use error::{CommandError, Incompatibility};
 pub use headers::AddHeaders;
+pub use mounts::{AddMount, Mount, MountRef, SetMount};
 use zim_core::fs::{AbsPath, EntryKind};
 use zim_core::linked_data::Link;
 use zim_core::vault::VaultId;
@@ -48,6 +50,13 @@ pub mod cmd {
     pub const VAULT_PUBLISH: &str = "vault_publish";
     pub const VAULT_UNPUBLISH: &str = "vault_unpublish";
     pub const PEERS_LIST: &str = "peers_list";
+    pub const MOUNT_LIST: &str = "mount_list";
+    pub const MOUNT_ADD: &str = "mount_add";
+    pub const MOUNT_SET: &str = "mount_set";
+    pub const MOUNT_START: &str = "mount_start";
+    pub const MOUNT_STOP: &str = "mount_stop";
+    pub const MOUNT_REMOVE: &str = "mount_remove";
+    pub const PICK_FOLDER: &str = "pick_folder";
 }
 
 /// What `boot` learned. Safe to call again after a reload.

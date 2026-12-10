@@ -3313,7 +3313,7 @@ dependencies = [
 
 [[package]]
 name = "zim-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3332,7 +3332,7 @@ dependencies = [
 
 [[package]]
 name = "zim-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3361,7 +3361,7 @@ dependencies = [
 
 [[package]]
 name = "zim-crypto"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3422,7 +3422,7 @@ dependencies = [
 
 [[package]]
 name = "zim-did"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hex",

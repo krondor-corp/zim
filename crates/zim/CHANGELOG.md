@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/krondor-corp/zim/compare/zim-v0.1.5...zim-v0.2.0) - 2026-12-10
+
+### Added
+
+- *(hub,e2e)* [**breaking**] reset migrations, web-key e2e actor and bad-head fixture (PQ 5/6) ([#100](https://github.com/krondor-corp/zim/pull/100))
+- [**breaking**] the hub holds what it cannot read — tips, global prune, account index and inbox (PQ 4/6) ([#99](https://github.com/krondor-corp/zim/pull/99))
+- [**breaking**] manifest v2 — sealed shares, encrypted roster, shared validation (PQ 3/6) ([#98](https://github.com/krondor-corp/zim/pull/98))
+- [**breaking**] distribute X-Wing public keys via hub, did:web, peer wire and contacts (PQ 2/6) ([#97](https://github.com/krondor-corp/zim/pull/97))
+- *(peer)* [**breaking**] upgrade to iroh 1.6 with post-quantum TLS handshakes ([#95](https://github.com/krondor-corp/zim/pull/95))
+
+### Fixed
+
+- *(daemon)* service install after uninstall
+
+### Other
+
+- *(api)* [**breaking**] domain types for identifiers on the hub wire (PQ 6/6) ([#102](https://github.com/krondor-corp/zim/pull/102))
+
 ## [0.1.5](https://github.com/krondor-corp/zim/compare/zim-v0.1.4...zim-v0.1.5) - 2026-12-02
 
 ### Added

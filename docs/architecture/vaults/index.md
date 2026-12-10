@@ -23,7 +23,8 @@ decrypted working tree, blob storage, and a history index.
 
 ## Lifecycle
 
-1. Load the canonical manifest link from `VaultLog`.
+1. Load the canonical manifest link from `VaultLog`. (A web key has no log of
+   its own: it resolves the head among the hub's tips, see [hub.md](hub.md).)
 2. Open the manifest: trial-decrypt the shares with the local key, decrypt the
    roster, and check the signature.
 3. Decrypt the filesystem into a mutable working tree.
@@ -53,4 +54,5 @@ through a mounted handle sweeps it into its own save.
 | [Manifest Format And Validation](manifest.md) | Manifest v2 layout, sealed shares, the encrypted roster, and the validation rules |
 | [History](history.md) | Manifest chains, heads, forks, operations, and conflict handling |
 | [Sharing](sharing.md) | Members, sync peers, revocation, and acceptance policies |
+| [The Hub](hub.md) | What a hub stores and serves, head resolution by the web key, prune, the account index and inbox, publishing |
 | [Synchronization](synchronization.md) | Announcements, pulls, chain verification, and reconciliation |

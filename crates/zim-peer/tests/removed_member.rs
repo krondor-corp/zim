@@ -323,10 +323,72 @@ async fn a_chain_offered_under_another_vaults_id_is_not_adopted() {
     let result = pull(&carol, &cast.mallory, decoy.id()).await;
 
     // Carol is no member of Alice's vault, so she can only mirror — and
-    // the mirror path checks the genesis too.
-    assert!(result.is_err(), "the chain must be rejected");
-    assert!(!carol.coord().log().exists(decoy.id()).await.unwrap());
+    // the mirror path checks the genesis too. Mallory's log offers two
+    // tips for the decoy: the borrowed chain, which is refused, and the
+    // decoy's own genesis, which is what it says it is.
+    assert!(result.is_err(), "the borrowed chain must be rejected");
+    let log = carol.coord().log();
+    assert!(log.has(decoy.id(), theirs.link).await.unwrap().is_empty());
+    assert_eq!(
+        log.tips(decoy.id()).await.unwrap(),
+        vec![Head::new(decoy.manifest_link().clone(), 0)]
+    );
 
     carol.shutdown().await;
+    shutdown(cast).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hub_keeps_mallorys_fork_and_bob_still_lands_on_alices_head() {
+    let cast = cast().await;
+    let id = cast.id;
+
+    // -- A hub joins the picture. It is no member: it mirrors what it
+    //    is pushed and cannot judge any of it. --
+    let hub = peer(cast.alice.coord().blobs()).await;
+    for daemon in [&cast.alice, &cast.bob, &cast.mallory] {
+        hub.introduce(daemon.node_addr()).unwrap();
+        daemon.introduce(hub.node_addr()).unwrap();
+    }
+    pull(&hub, &cast.alice, id).await.expect("hub mirrors");
+
+    // -- Alice removes Mallory and the hub gets the removal --
+    let removal = remove_mallory(&cast).await;
+    pull(&hub, &cast.alice, id).await.expect("hub mirrors");
+
+    // -- Mallory pushes a taller fork from before her removal --
+    write(&cast.mallory, id, "/evil.md", b"once").await;
+    write(&cast.mallory, id, "/evil.md", b"twice").await;
+    let forked = write(&cast.mallory, id, "/evil.md", b"three times").await;
+    pull(&hub, &cast.mallory, id)
+        .await
+        .expect("hub mirrors that too");
+
+    // The hub holds both branches. Its highest entry is Mallory's.
+    let tips = hub.coord().log().tips(id).await.unwrap();
+    assert_eq!(tips, vec![forked.clone(), removal.clone()]);
+
+    // -- Bob was offline for all of it and catches up from the hub
+    //    alone. Mallory's fork is offered first; the removal behind it
+    //    still wins. --
+    pull(&cast.bob, &hub, id).await.expect("bob catches up");
+    assert_eq!(head(&cast.bob, id).await, removal);
+    assert!(
+        cast.bob
+            .coord()
+            .log()
+            .has(id, forked.link.clone())
+            .await
+            .unwrap()
+            .is_empty(),
+        "mallory's head must not stay in bob's log"
+    );
+    assert_eq!(read(&cast.bob, id, "/evil.md").await, None);
+
+    // Alice, who already holds the removal, takes nothing from the hub.
+    pull(&cast.alice, &hub, id).await.expect("nothing to take");
+    assert_eq!(head(&cast.alice, id).await, removal);
+
+    hub.shutdown().await;
     shutdown(cast).await;
 }

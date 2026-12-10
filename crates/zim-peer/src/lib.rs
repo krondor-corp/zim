@@ -36,7 +36,7 @@
 
 pub mod accept;
 pub mod blobs;
-pub mod chain;
+pub use zim_core::vault::chain;
 pub mod coordinator;
 mod db;
 pub mod effect;

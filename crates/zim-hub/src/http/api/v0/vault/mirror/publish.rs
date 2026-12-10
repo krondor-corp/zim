@@ -26,9 +26,9 @@ pub async fn handler(
     Path(vault_id): Path<VaultId>,
     Json(body): Json<PublishBody>,
 ) -> Response {
-    // A vault the hub already holds is checked now: the share must open
-    // its head for the hub, and the caller must be a member in the
-    // roster it decrypts. One the hub doesn't hold yet is checked the
+    // A vault the hub already holds is checked now: the share must
+    // resolve a head for the hub, and the caller must be a member in
+    // the roster it decrypts. One the hub doesn't hold yet is checked the
     // same way when it's served.
     let held = state
         .peer
@@ -37,18 +37,19 @@ pub async fn handler(
         .exists(vault_id)
         .await
         .unwrap_or(false);
-    if held
-        && open_grant(&state, vault_id, user.id(), &body.share)
-            .await
-            .is_none()
-    {
+    let grant = VaultMirror {
+        user_id: user.id(),
+        share: body.share,
+        anchor: None,
+    };
+    if held && open_grant(&state, vault_id, &grant).await.is_none() {
         return (
             StatusCode::BAD_REQUEST,
             "share does not open this vault for the hub, or you are not a member of it",
         )
             .into_response();
     }
-    if let Err(e) = VaultMirror::publish(vault_id, user.id(), &body.share, &state.db).await {
+    if let Err(e) = VaultMirror::publish(vault_id, user.id(), &grant.share, &state.db).await {
         tracing::error!(%vault_id, "record mirror grant: {e}");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }

@@ -1,7 +1,10 @@
 //! A user's grant to publish a vault through the hub's public gateway.
 //! See the migration for why grants live here and not on the manifest.
 
+use std::str::FromStr;
+
 use uuid::Uuid;
+use zim_core::linked_data::{Hash, Link, LD_CBOR_CODEC};
 use zim_core::vault::VaultId;
 use zim_crypto::{PublicKey, SealedShare};
 
@@ -14,11 +17,15 @@ use crate::database::Database;
 pub struct VaultMirror {
     pub user_id: Uuid,
     pub share: SealedShare,
+    /// The head the gateway last validated through this grant: where
+    /// its next resolution starts. `None` until the grant is first used.
+    pub anchor: Option<Link>,
 }
 
 impl VaultMirror {
     /// Record `user_id`'s grant on `vault_id`, replacing any earlier one
-    /// (a re-publish after a revocation re-seeded the vault).
+    /// (a re-publish after a revocation re-seeded the vault). A new
+    /// grant starts with no anchor: the old one may not open with it.
     pub async fn publish(
         vault_id: VaultId,
         user_id: Uuid,
@@ -27,13 +34,30 @@ impl VaultMirror {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO vault_mirrors (vault_id, user_id, share) VALUES (?, ?, ?) \
-             ON CONFLICT (vault_id, user_id) DO UPDATE SET share = excluded.share",
+             ON CONFLICT (vault_id, user_id) DO UPDATE SET share = excluded.share, anchor = NULL",
         )
         .bind(vault_id.to_string())
         .bind(DbUuid::from(user_id))
         .bind(share.to_string())
         .execute(&**db)
         .await?;
+        Ok(())
+    }
+
+    /// Remember `head` as the last head the gateway validated through
+    /// `user_id`'s grant.
+    pub async fn set_anchor(
+        vault_id: VaultId,
+        user_id: Uuid,
+        head: &Link,
+        db: &Database,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE vault_mirrors SET anchor = ? WHERE vault_id = ? AND user_id = ?")
+            .bind(head.hash().to_string())
+            .bind(vault_id.to_string())
+            .bind(DbUuid::from(user_id))
+            .execute(&**db)
+            .await?;
         Ok(())
     }
 
@@ -67,20 +91,25 @@ impl VaultMirror {
 
     /// Every grant on `vault_id`, oldest first.
     pub async fn for_vault(vault_id: VaultId, db: &Database) -> Result<Vec<Self>, sqlx::Error> {
-        let rows = sqlx::query_as::<_, (DbUuid, String)>(
-            "SELECT user_id, share FROM vault_mirrors WHERE vault_id = ? ORDER BY created_at",
+        let rows = sqlx::query_as::<_, (DbUuid, String, Option<String>)>(
+            "SELECT user_id, share, anchor FROM vault_mirrors WHERE vault_id = ? \
+             ORDER BY created_at",
         )
         .bind(vault_id.to_string())
         .fetch_all(&**db)
         .await?;
         rows.into_iter()
-            .map(|(user_id, share)| {
+            .map(|(user_id, share, anchor)| {
                 let share = share
                     .parse()
                     .map_err(|e: zim_crypto::SealedShareError| sqlx::Error::Decode(e.into()))?;
+                let anchor = anchor
+                    .and_then(|hash| Hash::from_str(&hash).ok())
+                    .map(|hash| Link::new(LD_CBOR_CODEC, hash));
                 Ok(Self {
                     user_id: user_id.into(),
                     share,
+                    anchor,
                 })
             })
             .collect()
@@ -107,7 +136,6 @@ impl VaultMirror {
 
 #[cfg(test)]
 mod tests {
-    use zim_core::linked_data::Hash;
     use zim_crypto::{EntryRatchet, PrivateKey, VaultNonce};
 
     use super::*;
@@ -148,7 +176,18 @@ mod tests {
             .await
             .unwrap());
 
-        // -- After a revocation she publishes again: one grant, the new one --
+        // -- The gateway serves through it and remembers the head it
+        //    validated --
+        assert_eq!(grants[0].anchor, None);
+        let head = Link::new(LD_CBOR_CODEC, Hash::new(b"validated head"));
+        VaultMirror::set_anchor(site(), alice.id(), &head, &db)
+            .await
+            .unwrap();
+        let grants = VaultMirror::for_vault(site(), &db).await.unwrap();
+        assert_eq!(grants[0].anchor, Some(head));
+
+        // -- After a revocation she publishes again: one grant, the new
+        //    one, with no anchor (the old head may not open with it) --
         let second = grant_to(&hub);
         VaultMirror::publish(site(), alice.id(), &second, &db)
             .await
@@ -156,6 +195,7 @@ mod tests {
         let grants = VaultMirror::for_vault(site(), &db).await.unwrap();
         assert_eq!(grants.len(), 1);
         assert_eq!(grants[0].share, second);
+        assert_eq!(grants[0].anchor, None);
 
         // -- She unpublishes; a second unpublish finds nothing --
         assert!(VaultMirror::unpublish(site(), alice.id(), &db)

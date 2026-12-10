@@ -1,8 +1,8 @@
 //! `POST /api/v0/vaults/{vault_id}/head` — advance the vault head.
 //!
 //! The client submits the blake3 hash of a manifest blob it already
-//! pushed via `PUT /api/v0/blob`; the hub verifies signature, authorship
-//! and chain continuity before appending (see the hub handler's docs).
+//! pushed via `PUT /api/v0/blob`; the hub checks only that it chains to
+//! something it holds for the vault (see the hub handler's docs).
 
 use reqwest::{Client as HttpClient, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};

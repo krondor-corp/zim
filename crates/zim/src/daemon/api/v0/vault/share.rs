@@ -36,7 +36,11 @@ pub async fn handler(
     Json(req): Json<ShareRequest>,
 ) -> Result<impl IntoResponse, ShareError> {
     let identity = Did::parse(&req.peer).map_err(|e| ShareError::BadPeer(e.to_string()))?;
-    let (members, hubs) = members_for(&state, &identity).await?;
+    let Recipients {
+        members,
+        hubs,
+        relayed,
+    } = recipients(&state, &identity).await?;
     for member in members {
         vault
             .add_member(member)
@@ -63,6 +67,9 @@ pub async fn handler(
     // construction), an existing one fast-forwards. Fire-and-forget; if
     // a peer is offline it misses this and re-running `share` re-fires.
     state.peer().announce_head(&vault, head.clone()).await;
+    // A relayed key is not pushed to: it finds the vault by the invite
+    // left in its inbox at the hub.
+    super::invite::invite(&state, vault.id(), vault.label(), &relayed).await;
 
     Ok((
         http::StatusCode::OK,
@@ -73,6 +80,17 @@ pub async fn handler(
         }),
     )
         .into_response())
+}
+
+/// Who a share to `identity` is sealed to, and how each is told.
+#[derive(Debug)]
+struct Recipients {
+    /// Every key the share is sealed to.
+    members: Vec<Member>,
+    /// The hubs relayed keys are reached through; they join the sync list.
+    hubs: Vec<PublicKey>,
+    /// The members reached through a hub, who get an inbox invite.
+    relayed: Vec<Member>,
 }
 
 /// Who a share to `identity` is sealed to, and the hubs to deliver
@@ -91,10 +109,7 @@ pub async fn handler(
 ///
 /// A dialed key is pushed to directly, as a member. A relayed key has
 /// no endpoint: the hub it names joins the vault's sync list.
-async fn members_for(
-    state: &ServiceState,
-    identity: &Did,
-) -> Result<(Vec<Member>, Vec<PublicKey>), ShareError> {
+async fn recipients(state: &ServiceState, identity: &Did) -> Result<Recipients, ShareError> {
     let keys = keys_for(state.peers(), state.resolver().as_ref(), identity)
         .await
         .map_err(|e| match e {
@@ -102,20 +117,25 @@ async fn members_for(
             PeerLookupError::Store(e) => ShareError::Share(e.to_string()),
             e => ShareError::BadPeer(e.to_string()),
         })?;
-    let mut hubs = Vec::new();
-    for hub in keys.iter().filter_map(|key| key.reach.relay()) {
-        if !hubs.contains(&hub) {
-            hubs.push(hub);
-        }
-    }
-    let members = keys
-        .into_iter()
-        .map(|key| Member {
+    let mut recipients = Recipients {
+        members: Vec::with_capacity(keys.len()),
+        hubs: Vec::new(),
+        relayed: Vec::new(),
+    };
+    for key in keys {
+        let member = Member {
             sign_id: key.sign_id,
             kem_pk: key.kem_pk,
-        })
-        .collect();
-    Ok((members, hubs))
+        };
+        if let Some(hub) = key.reach.relay() {
+            if !recipients.hubs.contains(&hub) {
+                recipients.hubs.push(hub);
+            }
+            recipients.relayed.push(member.clone());
+        }
+        recipients.members.push(member);
+    }
+    Ok(recipients)
 }
 
 #[derive(Debug, thiserror::Error)]

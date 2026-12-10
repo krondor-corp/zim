@@ -12,6 +12,7 @@ use zim_core::vault::VaultId;
 use zim_crypto::SealedShare;
 use zim_did::{Did, DidResolver};
 
+use super::account::{encode_blob, InviteRequest};
 use super::devices::{DevicesRequest, DevicesResponse};
 use super::did_doc::{DidDoc, DidDocRequest};
 use super::jwt;
@@ -73,6 +74,17 @@ impl HubClient {
     }
 
     /// Where the hub's public gateway serves vault `vault_id`.
+    /// Drop `invite` (already sealed to the recipient) in the inbox of
+    /// the account whose web key is `recipient`.
+    pub async fn invite(&self, recipient: PublicKey, invite: &[u8]) -> Result<(), ApiError> {
+        self.client
+            .call(InviteRequest {
+                recipient,
+                blob: encode_blob(invite),
+            })
+            .await
+    }
+
     pub fn gateway_url(&self, vault_id: VaultId) -> Url {
         gateway_url(self.client.base(), vault_id)
     }

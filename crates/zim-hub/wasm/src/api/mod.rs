@@ -1,42 +1,35 @@
 //! Lightweight typed client for the hub HTTP API.
 //!
-//! Every endpoint is a [`HubRequest`]: it owns its route (path + method +
-//! body) in `build_request` and decodes its own response. [`call`] applies
-//! auth, runs the exchange (reqwest's wasm client is `fetch`-backed and
-//! `!Send`, so inside a `SendWrapper` to keep the outer future `Send`), maps
-//! non-2xx to `Err`, and decodes ([`try_call`] keeps the status). Both the
-//! [`crate::fs`] vault stores and the JS-facing [`HubClient`] dispatch
-//! through `call`, so routing + auth + error handling live in exactly one
-//! place. The requests live a module per subject.
+//! Two ways in, because the hub's `RequireUser` accepts either auth:
 //!
-//! Wire shapes come from `zim-api`, the same definitions the hub server
-//! serializes; where `zim-api` also defines the request (the mirror
-//! routes), this SDK implements [`HubRequest`] on it rather than
-//! respelling the route.
+//! - [`SdkTransport`] — the vault and account routes, as the web key: a
+//!   short-lived EdDSA JWT minted from the session key per request. It
+//!   is the browser's [`Transport`] under `zim_api::hub::web_key`, which
+//!   owns those routes and everything done with them.
+//! - [`HubRequest`] + [`call`] — escrow and device enrollment, on the
+//!   browser session cookie (sent same-origin), where the key isn't a
+//!   peer yet. Each request owns its route and decodes its own reply.
 //!
-//! Two auth modes, because the hub's `RequireUser` accepts either:
-//! - [`Auth::Bearer`] — a short-lived EdDSA JWT minted from the session key,
-//!   for vault endpoints (the key is an enrolled peer).
-//! - [`Auth::Cookie`] — the browser session cookie (sent same-origin), for
-//!   escrow + device enrollment, where the key isn't a peer yet.
+//! Either way reqwest's wasm client is `fetch`-backed and `!Send`, so
+//! the exchange runs inside a `SendWrapper` to keep the outer future
+//! `Send`.
 
+use async_trait::async_trait;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use bytes::Bytes;
-use reqwest::{Client, RequestBuilder, StatusCode};
+use reqwest::{Client, RequestBuilder};
 use url::Url;
+use zim_api::hub::web_key::{Route, Transport, TransportError};
 
 use crate::SESSION_KEY;
 
 mod client;
 mod did;
 mod escrow;
-mod mirror;
-mod vault;
 
 pub use client::{HubClient, LocalKey};
 pub(crate) use did::{resolve_hub, resolve_user_members};
-pub(crate) use vault::{GetBlob, GetHead, GetLog, PostHead, PutBlob};
 
 /// Server-opaque label describing the escrow wrap scheme (see
 /// [`crate::encrypt_key_blob`]).
@@ -67,65 +60,61 @@ fn mint_jwt(base: &Url) -> Result<String, String> {
     })
 }
 
-pub(crate) enum Auth {
-    /// Bearer JWT minted from the session key.
-    Bearer,
-    /// Browser session cookie, sent same-origin.
-    Cookie,
+/// The browser's [`Transport`]: `fetch`, authenticated as the session
+/// key.
+#[derive(Clone, Debug)]
+pub(crate) struct SdkTransport {
+    base: Url,
+    client: Client,
 }
 
+impl SdkTransport {
+    pub(crate) fn new(base: Url) -> Self {
+        Self {
+            base,
+            client: Client::new(),
+        }
+    }
+
+    pub(crate) fn base(&self) -> &Url {
+        &self.base
+    }
+}
+
+#[async_trait]
+impl Transport for SdkTransport {
+    async fn send<R: Route>(&self, route: R) -> Result<Bytes, TransportError> {
+        let failed = |message: String| TransportError {
+            status: None,
+            message,
+        };
+        let builder = route
+            .build(&self.base, &self.client)
+            .bearer_auth(mint_jwt(&self.base).map_err(failed)?);
+        send_wrapper::SendWrapper::new(async move {
+            let resp = builder.send().await.map_err(|e| failed(e.to_string()))?;
+            let status = resp.status();
+            let bytes = resp.bytes().await.map_err(|e| failed(e.to_string()))?;
+            if status.is_success() {
+                Ok(bytes)
+            } else {
+                Err(TransportError {
+                    status: Some(status.as_u16()),
+                    message: format!("HTTP {status}: {}", String::from_utf8_lossy(&bytes)),
+                })
+            }
+        })
+        .await
+    }
+}
+
+/// A cookie-authed route: escrow and enrollment.
 pub(crate) trait HubRequest {
     type Response;
-    const AUTH: Auth;
     /// Build the route: path + method + body. Auth is applied by [`call`].
     fn build_request(self, base: &Url, client: &Client) -> RequestBuilder;
     /// Decode the 2xx response body.
     fn decode(bytes: Bytes) -> Result<Self::Response, String>;
-}
-
-/// A failed [`try_call`]: the HTTP status when the hub answered non-2xx
-/// (`None` for transport/auth/decode failures), plus a readable message.
-pub(crate) struct CallError {
-    pub status: Option<StatusCode>,
-    pub message: String,
-}
-
-impl From<String> for CallError {
-    fn from(message: String) -> Self {
-        Self {
-            status: None,
-            message,
-        }
-    }
-}
-
-/// [`call`] with the failure's HTTP status kept, for callers that branch
-/// on it (a 404 blob is "not mirrored yet", not a broken hub).
-pub(crate) async fn try_call<R: HubRequest>(
-    base: &Url,
-    client: &Client,
-    req: R,
-) -> Result<R::Response, CallError> {
-    let builder = req.build_request(base, client);
-    let builder = match R::AUTH {
-        Auth::Bearer => builder.bearer_auth(mint_jwt(base)?),
-        Auth::Cookie => builder.fetch_credentials_same_origin(),
-    };
-    let bytes = send_wrapper::SendWrapper::new(async move {
-        let resp = builder.send().await.map_err(|e| e.to_string())?;
-        let status = resp.status();
-        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-        if status.is_success() {
-            Ok(bytes)
-        } else {
-            Err(CallError {
-                status: Some(status),
-                message: format!("HTTP {status}: {}", String::from_utf8_lossy(&bytes)),
-            })
-        }
-    })
-    .await?;
-    Ok(R::decode(bytes)?)
 }
 
 pub(crate) async fn call<R: HubRequest>(
@@ -133,7 +122,24 @@ pub(crate) async fn call<R: HubRequest>(
     client: &Client,
     req: R,
 ) -> Result<R::Response, String> {
-    try_call(base, client, req).await.map_err(|e| e.message)
+    let builder = req
+        .build_request(base, client)
+        .fetch_credentials_same_origin();
+    let bytes = send_wrapper::SendWrapper::new(async move {
+        let resp = builder.send().await.map_err(|e| e.to_string())?;
+        let status = resp.status();
+        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+        if status.is_success() {
+            Ok(bytes)
+        } else {
+            Err(format!(
+                "HTTP {status}: {}",
+                String::from_utf8_lossy(&bytes)
+            ))
+        }
+    })
+    .await?;
+    R::decode(bytes)
 }
 
 /// `base` joined with an absolute hub path. Panics only on a malformed base,

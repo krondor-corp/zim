@@ -82,6 +82,19 @@ impl LogEntry {
         Ok(rows)
     }
 
+    /// Every entry of the vault as `(current, previous, height)`.
+    pub fn entries(db: &Database, id: VaultId) -> Result<Vec<(String, Option<String>, u64)>> {
+        let conn = db.conn();
+        let mut stmt =
+            conn.prepare("SELECT current, previous, height FROM vault_log WHERE id = ?1")?;
+        let rows = stmt
+            .query_map(params![id.to_string()], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     pub fn prune(db: &Database, id: VaultId, links: &[String]) -> Result<()> {
         let conn = db.conn();
         for link in links {

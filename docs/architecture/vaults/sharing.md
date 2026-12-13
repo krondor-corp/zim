@@ -99,6 +99,39 @@ the SDK (`WasmFs::publish`, which seals in the browser). The vault Details
 panel shows whether the signed-in account publishes the vault (the hub's
 `GET …/mirror`), with the link and an Unpublish button.
 
+## Sharing With a Newly Enrolled Device (Browser)
+
+Genesis seals to the roster at create time, so a device enrolled later holds
+none of the account's existing vaults. The hub's web app mints those shares
+itself: the browser's web key is a shareholder of every vault sealed to the
+roster, so it can seal the root state to the new key like `shares add` does.
+
+- **Trigger** — the approval page (`/auth/device`, server-rendered and
+  key-free) links to `/devices/share?device=<key>`; a sign-in notice opens
+  the same wizard while any rostered device is missing a vault the browser
+  holds; the Devices page has a per-device "Share vaults".
+- **Which key** — the `device` parameter only selects an entry of
+  `GET /api/v0/devices`. A key that never appears in the roster (polled for a
+  device code's lifetime, since enrollment lands on the daemon's next poll)
+  is refused and never sealed to.
+- **Which vaults** — `GET /api/v0/vaults` lists, per vault, the account's own
+  keys among the head's shareholders (`VaultItem.devices`, never another
+  account's keys). The app offers the vaults that list the web key and not
+  the device (`zim_wasm::device_share`). This is a hint: sealing re-checks
+  the manifest the browser verified.
+- **Sealing** — one vault at a time, `WasmFs::share_with` opens the vault,
+  calls `Vault::grant` (a no-op when the key already holds a share, so a
+  re-run costs nothing), and saves. A `web` device is reached via the hub's
+  key, a `daemon` directly. A `409` fast-forwards and retries once.
+- **Delivery** — the hub's head write announces to every shareholder, the new
+  device included, and its daemon bootstraps the vault from the hub (the hub
+  is a contact after `zim hub login`). Announces are fire-and-forget: an
+  offline device hears about a vault the next time it changes.
+
+`zim hub login` writes the hub contact right after the poll that enrolls the
+device; the wizard only seals after the user confirms the review step, so in
+practice the contact exists before the first announce.
+
 Trusted-contact records still exist, but automatic trusted-contact sharing is
 not wired — genesis shares come from the hub's account roster, not the address
 book. Adding a recipient remains an explicit operation; the deferred

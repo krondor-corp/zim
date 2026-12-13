@@ -41,7 +41,14 @@ Make minting explicit and event-shaped rather than sweep-shaped:
   [versioned-entrypoint share minting](share-minting-versioned-entrypoints.md)
   (minting as explicit act).
 
-Until then: new devices get existing vaults via explicit
+**Shipped for the account's own devices:** the hub's web app prompts at
+enrollment — approving a device leads to a wizard that shares the vaults the
+browser holds with it, after the user confirms (see
+[Vault Sharing Architecture](../../architecture/vaults/sharing.md#sharing-with-a-newly-enrolled-device-browser)).
+Still open: contacts' new devices, a device-initiated share request, and
+vaults the browser does not hold.
+
+Otherwise: new devices get existing vaults via explicit
 `zim vault <v> shares add <did>`; new vaults — created in the browser, or
 by a daemon paired with a hub — seal to the whole account roster at
 creation time (read from the hub, not the address book).

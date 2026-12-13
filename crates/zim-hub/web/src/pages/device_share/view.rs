@@ -94,7 +94,7 @@ fn limits() -> Html {
             { "Only vaults this browser holds are listed. A vault made with " }
             <code>{ "zim vault create --private" }</code>
             { ", or on a daemon that isn't signed in to this hub, still needs " }
-            <code>{ "zim vault <vault> shares add <did>" }</code>
+            <code>{ "zim vault shares add <vault> <did>" }</code>
             { " from a device that has it." }
         </p>
     }

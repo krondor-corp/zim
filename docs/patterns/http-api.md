@@ -405,6 +405,15 @@ that stays off the manifest (`Vault::detached_share`), so the hub reads
 every later version without joining the share set or gaining authority to
 author one. See [Vault Sharing](../architecture/vaults/sharing.md#publishing-through-the-hub).
 
+### GET /api/v0/vaults - The Account's Vaults
+
+Authenticated (`RequireOnboardedUser`). `{ "vaults": [{ "vault_id", "name",
+"devices": [<key hex>…] }] }` (`zim_api::hub::VaultsRequest`): every mirrored
+vault one of the caller's keys holds. `devices` is the caller's own keys among
+the head manifest's shareholders, never another account's; the web app diffs
+it against `GET /api/v0/devices` to offer a new device the vaults it lacks.
+Omitted when empty (older hubs never send it).
+
 ### GET /api/v0/vaults/:vault_id/mirror - Publication Status
 
 Authenticated. `{ "published": true }` when the caller holds a grant on the

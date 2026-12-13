@@ -12,7 +12,11 @@ in the preceding version's share set is the authority to sign the next one.
 
 Adding a person represented by a multi-device DID can create a share for each
 resolved device key. New devices do not retroactively gain old vault secrets;
-an existing shareholder must explicitly grant them access.
+an existing shareholder must explicitly grant them access. The hub's web app
+offers that grant when a device enrolls (see
+[Identity And Devices](identity.md#enrollment-and-sharing)); it is still an
+explicit, confirmed act, and grants the device full shareholder rights like
+any other share.
 
 ## Hosted Devices
 

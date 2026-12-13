@@ -507,6 +507,23 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         Ok(())
     }
 
+    /// [`Self::add_share_via`], unless `client` already holds a share in
+    /// this manifest: `true` when a share was sealed (save to persist
+    /// it), `false` when there is nothing to do. Re-running a grant is
+    /// then harmless — it neither re-seals nor costs a version.
+    #[allow(clippy::result_large_err)]
+    pub fn grant(
+        &mut self,
+        client: PublicKey,
+        via: Option<Did>,
+    ) -> Result<bool, VaultError<L::Error>> {
+        if self.manifest.get_share(&client).is_some() {
+            return Ok(false);
+        }
+        self.add_share_via(client, via)?;
+        Ok(true)
+    }
+
     /// Seal this version's root state to `recipient` *without* adding
     /// it to the manifest: a read capability from here onward that
     /// confers no authority over the share set. Opened with

@@ -580,6 +580,55 @@ async fn a_newcomer_is_sealed_at_the_grant_and_reads_from_there() {
 }
 
 #[tokio::test]
+async fn alices_web_key_shares_an_existing_vault_with_her_new_laptop() {
+    // Alice's browser made "notes" before her laptop enrolled, so genesis
+    // never sealed to the laptop. The enroll wizard grants it afterwards.
+    let blobs = MemBlobs::default();
+    let log = MemLog::default();
+    let alice_browser = PrivateKey::generate();
+    let alice_laptop = PrivateKey::generate();
+    let mut vault = Vault::init(
+        "notes".to_string(),
+        &alice_browser,
+        blobs.clone(),
+        log.clone(),
+    )
+    .await
+    .expect("init");
+    let id = vault.id();
+    let path = AbsPath::new("/todo.md").unwrap();
+    vault
+        .fs()
+        .add(&path, Cursor::new(b"buy milk"))
+        .await
+        .unwrap();
+    vault.save().await.expect("save");
+
+    // Before the grant the laptop has no way in.
+    assert!(Vault::open(id, blobs.clone(), log.clone(), &alice_laptop)
+        .await
+        .is_err());
+
+    // The wizard grants a daemon a direct share and saves one version.
+    assert!(vault.grant(alice_laptop.public(), None).expect("grant"));
+    vault.save().await.expect("save the grant");
+    assert_eq!(vault.height(), 2);
+
+    // The laptop opens it and reads what was there before it enrolled.
+    let laptops = Vault::open(id, blobs.clone(), log.clone(), &alice_laptop)
+        .await
+        .expect("laptop opens");
+    assert_eq!(laptops.fs().cat(&path).await.unwrap(), b"buy milk");
+
+    // A second run of the wizard finds the share and does nothing.
+    let mut again = Vault::open(id, blobs, log, &alice_browser)
+        .await
+        .expect("browser reopens");
+    assert!(!again.grant(alice_laptop.public(), None).expect("regrant"));
+    assert_eq!(again.height(), 2, "no new version");
+}
+
+#[tokio::test]
 async fn revoking_bob_reseeds_the_root_lineage() {
     // Bob could derive every later key from his sealed state, so revoking
     // him re-seeds the root and re-seals the new lineage to Alice.

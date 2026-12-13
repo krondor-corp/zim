@@ -63,7 +63,7 @@ pub async fn approve(
     };
     match approve_as(code, user.id(), &state.db).await {
         Ok(view) => {
-            if view == View::Approved {
+            if matches!(view, View::Approved { .. }) {
                 tracing::info!(user = user.email(), code, "device-code approved");
             }
             view.into_response()
@@ -102,7 +102,12 @@ enum View {
         pubkey: String,
     },
     /// Approved (by this user) — the daemon will finish on its own.
-    Approved,
+    /// Links into the web app's wizard (`/devices/share?device=…`) to
+    /// share existing vaults with `pubkey`; the page itself stays
+    /// key-free, and the app seals only to keys in the roster.
+    Approved {
+        pubkey: String,
+    },
     /// Approved by someone else, or consumed while the page sat open.
     Taken,
     Failed,
@@ -136,16 +141,22 @@ async fn approve_as(code: &str, user_id: uuid::Uuid, db: &Database) -> Result<Vi
     // A resubmitted form (refresh, double click) is still a success.
     if grant.is_approved() {
         return Ok(if grant.user_id() == Some(user_id) {
-            View::Approved
+            approved(&grant)
         } else {
             View::Taken
         });
     }
     Ok(if DeviceCodeGrant::approve(code, user_id, db).await? {
-        View::Approved
+        approved(&grant)
     } else {
         View::Taken
     })
+}
+
+fn approved(grant: &DeviceCodeGrant) -> View {
+    View::Approved {
+        pubkey: grant.pubkey_hex().to_string(),
+    }
 }
 
 impl View {
@@ -155,7 +166,7 @@ impl View {
             View::NotFound => StatusCode::NOT_FOUND,
             View::Expired | View::Taken => StatusCode::GONE,
             View::Failed => StatusCode::INTERNAL_SERVER_ERROR,
-            View::Pending { .. } | View::Approved => StatusCode::OK,
+            View::Pending { .. } | View::Approved { .. } => StatusCode::OK,
         }
     }
 
@@ -166,7 +177,7 @@ impl View {
             View::Expired => "Code expired",
             View::Taken => "Code already used",
             View::Failed => "Something went wrong",
-            View::Approved => "Device approved",
+            View::Approved { .. } => "Device approved",
         }
     }
 }
@@ -228,7 +239,18 @@ mod tests {
 
         // Approve → the daemon's next poll can enroll.
         let view = approve_as(grant.code(), alice.id(), &db).await.unwrap();
-        assert_eq!(view, View::Approved);
+        assert_eq!(
+            view,
+            View::Approved {
+                pubkey: grant.pubkey_hex().to_string()
+            }
+        );
+        // The done page offers her existing vaults to the new device.
+        let html = render(view);
+        assert!(html.contains(&format!(
+            r#"href="/devices/share?device={}""#,
+            grant.pubkey_hex()
+        )));
         let stamped = DeviceCodeGrant::find(grant.code(), &db)
             .await
             .unwrap()
@@ -245,10 +267,10 @@ mod tests {
         approve_as(grant.code(), alice.id(), &db).await.unwrap();
 
         // Alice refreshes the done page.
-        assert_eq!(
+        assert!(matches!(
             approve_as(grant.code(), alice.id(), &db).await.unwrap(),
-            View::Approved
-        );
+            View::Approved { .. }
+        ));
         // Bob can't steal (or re-approve) Alice's grant.
         assert_eq!(
             approve_as(grant.code(), bob.id(), &db).await.unwrap(),

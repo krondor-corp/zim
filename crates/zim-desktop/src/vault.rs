@@ -42,6 +42,7 @@ pub async fn vault_list(state: State<'_, AppState>) -> CmdResult<Vec<VaultItem>>
         .map(|v| VaultItem {
             vault_id: v.vault_id,
             name: v.name.unwrap_or_default(),
+            devices: Vec::new(),
         })
         .collect())
 }

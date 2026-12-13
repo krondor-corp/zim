@@ -18,6 +18,7 @@ use url::Url;
 use wasm_bindgen::prelude::*;
 
 use zim_api::hub::mirror::{self, PublicationRequest, PublishRequest, UnpublishRequest};
+use zim_api::hub::{Device, DeviceKind};
 use zim_core::blobs::{BlobError, BlobStore};
 use zim_core::linked_data::{Hash, Link};
 use zim_core::vault::log::{Head, VaultLog, VaultLogError};
@@ -307,6 +308,35 @@ impl WasmFs {
         api::call(&self.base, &Client::new(), req)
             .await
             .map_err(|e| JsError::new(&format!("publish: {e}")))
+    }
+
+    /// Share this vault with `device`, an account device from the roster,
+    /// and save: one new version, announced by the hub to every
+    /// shareholder, the device included. A no-op (`false`, no version)
+    /// when the manifest this handle verified already has its share.
+    /// A browser key is reached through the hub, a daemon directly
+    /// ([`device_share::via`](crate::device_share::via)).
+    pub async fn share_with(&mut self, device: &Device) -> Result<bool, JsError> {
+        if self.vault.manifest().get_share(&device.pubkey).is_some() {
+            return Ok(false);
+        }
+        let via = match device.kind {
+            DeviceKind::Daemon => None,
+            DeviceKind::Web => {
+                let hub = api::resolve_hub_key(&self.base)
+                    .await
+                    .map_err(|e| JsError::new(&format!("resolve hub key: {e}")))?;
+                crate::device_share::via(device.kind, &hub)
+            }
+        };
+        let granted = self
+            .vault
+            .grant(device.pubkey, via)
+            .map_err(|e| JsError::new(&format!("seal to the device: {e}")))?;
+        if granted {
+            self.save().await?;
+        }
+        Ok(granted)
     }
 
     /// Stop publishing through the hub's gateway.

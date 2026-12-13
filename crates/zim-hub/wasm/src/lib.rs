@@ -134,6 +134,8 @@ pub fn public_key_hex() -> Result<String, JsError> {
 // The hub HTTP client + networked vault speak reqwest's `fetch` backend,
 // so they only exist on the wasm32 target. Nothing native links them (the
 // hub serves the pre-built wasm bundle), so there's no host-side stub.
+pub mod device_share;
+
 #[cfg(target_arch = "wasm32")]
 mod api;
 #[cfg(target_arch = "wasm32")]

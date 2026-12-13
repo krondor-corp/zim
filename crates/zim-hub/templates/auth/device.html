@@ -14,7 +14,7 @@
 {% when View::Approved with { pubkey } %}
 <p>Return to your terminal — <code>zim hub login</code> finishes on its own in a few seconds.</p>
 <p>The device gets vaults you create from now on. To give it the vaults you already have, share them with it from the web app.</p>
-<a class="btn btn-primary" style="width:100%;" href="/devices/share?device={{ pubkey }}">Share existing vaults</a>
+<a class="btn btn-primary" style="width:100%;" href="/devices/share?device={{ pubkey.to_hex() }}">Share existing vaults</a>
 {% when View::Pending with { code, label, pubkey } %}
 <p>A device wants to enroll with your account. Check the code and key match what your terminal shows, then approve.</p>
 <form method="post" action="/auth/device/approve">
@@ -29,7 +29,7 @@
   </div>
   <div class="field">
     <label>Public key</label>
-    <input type="text" class="mono" value="{{ pubkey }}" readonly>
+    <input type="text" class="mono" value="{{ pubkey.to_hex() }}" readonly>
   </div>
   <button type="submit" class="btn btn-primary" style="width:100%;">Approve</button>
 </form>

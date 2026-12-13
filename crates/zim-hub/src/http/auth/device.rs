@@ -19,6 +19,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use serde::Deserialize;
 
+use zim_crypto::PublicKey;
+
 use crate::database::models::DeviceCodeGrant;
 use crate::http::auth::{return_to, OptionalUser, RequireUser, PENDING_PATH};
 use crate::state::AppState;
@@ -99,14 +101,14 @@ enum View {
     Pending {
         code: String,
         label: String,
-        pubkey: String,
+        pubkey: PublicKey,
     },
     /// Approved (by this user) — the daemon will finish on its own.
     /// Links into the web app's wizard (`/devices/share?device=…`) to
     /// share existing vaults with `pubkey`; the page itself stays
     /// key-free, and the app seals only to keys in the roster.
     Approved {
-        pubkey: String,
+        pubkey: PublicKey,
     },
     /// Approved by someone else, or consumed while the page sat open.
     Taken,
@@ -124,7 +126,7 @@ async fn lookup(code: &str, db: &Database) -> Result<View, sqlx::Error> {
         Some(g) => View::Pending {
             code: g.code().to_string(),
             label: g.label().to_string(),
-            pubkey: g.pubkey().to_hex(),
+            pubkey: g.pubkey(),
         },
     })
 }
@@ -155,7 +157,7 @@ async fn approve_as(code: &str, user_id: uuid::Uuid, db: &Database) -> Result<Vi
 
 fn approved(grant: &DeviceCodeGrant) -> View {
     View::Approved {
-        pubkey: grant.pubkey().to_hex(),
+        pubkey: grant.pubkey(),
     }
 }
 
@@ -242,7 +244,7 @@ mod tests {
         assert_eq!(
             view,
             View::Approved {
-                pubkey: grant.pubkey().to_hex()
+                pubkey: grant.pubkey()
             }
         );
         // The done page offers her existing vaults to the new device.

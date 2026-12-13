@@ -3350,6 +3350,7 @@ dependencies = [
  "yew-router",
  "zim-api",
  "zim-core",
+ "zim-crypto",
  "zim-hub-wasm",
  "zim-web",
 ]

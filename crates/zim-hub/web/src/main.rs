@@ -8,9 +8,10 @@
 //! custody (the web-key gate) and the vault UI.
 //!
 //! Structure: `api/` (typed hub client) · `backend/` (the hub's
-//! `Backend`) · `layouts/` (account, sign-out) · `pages/` (gate, settings, devices, admin) · `routes/`
+//! `Backend`) · `layouts/` (account, sign-out) · `pages/` (gate, settings, devices, the device-share wizard, admin) · `routes/`
 //! (admin, else the vault UI) · `util/` (helpers). `main.rs` only loads
-//! the user, runs the web-key gate, and mounts the router.
+//! the user, runs the web-key gate, and mounts the router (and the
+//! sign-in prompt to share vaults with devices missing them).
 
 mod api;
 mod backend;
@@ -25,6 +26,7 @@ use api::Me;
 use backend::HubBackend;
 use layouts::{Account, SignOutItem};
 use pages::gate::KeyGate;
+use pages::share_prompt::SharePrompt;
 use routes::{switch, HubRoute};
 use zim_web::backend::BackendContext;
 use zim_web::layouts::{HostMenu, OnboardingShell};
@@ -99,6 +101,7 @@ fn hub_app() -> Html {
         <ContextProvider<HostMenu> context={HostMenu(html! { <SignOutItem /> })}>
             <BrowserRouter>
                 <Switch<HubRoute> render={move |route| switch(route, &user, &backend)} />
+                <SharePrompt />
             </BrowserRouter>
         </ContextProvider<HostMenu>>
     }

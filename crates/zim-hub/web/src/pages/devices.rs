@@ -7,8 +7,11 @@
 
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
+use yew_router::prelude::*;
+use zim_crypto::PublicKey;
 
 use crate::api::{delete_device, fetch_devices, fetch_me, Device, DeviceKind};
+use crate::pages::device_share;
 use zim_web::components::copy_button;
 use zim_web::components::dialog::ConfirmDialog;
 
@@ -76,6 +79,15 @@ pub fn devices() -> Html {
         })
     };
 
+    // "Share vaults" opens the wizard for any device but this browser.
+    let navigator = use_navigator();
+    let own_key = device_share::web_key().ok();
+    let on_share = Callback::from(move |key: PublicKey| {
+        if let Some(n) = &navigator {
+            device_share::open(n, &key);
+        }
+    });
+
     let count = match &*list {
         Some(d) => d.len(),
         None => 0,
@@ -89,7 +101,8 @@ pub fn devices() -> Html {
                 { "Keys enrolled to your account. A new vault you create in the browser is \
                    shared to " }<strong>{ "every key listed here" }</strong>{ " \u{2014} so a daemon \
                    only receives shares for vaults created " }<em>{ "after" }</em>{ " it enrolls via " }
-                <code>{ "zim hub login" }</code>{ "." }
+                <code>{ "zim hub login" }</code>{ ". Use " }<strong>{ "Share vaults" }</strong>
+                { " to give a device the vaults you already have." }
             </p>
             if !(*error).is_empty() {
                 <div class="error">{ (*error).clone() }</div>
@@ -117,7 +130,7 @@ pub fn devices() -> Html {
                         },
                         Some(devs) => html! {
                             <div class="device-list">
-                                { for devs.iter().map(|d| device_row(d, &web_did, &on_delete)) }
+                                { for devs.iter().map(|d| device_row(d, &web_did, own_key.as_ref(), &on_share, &on_delete)) }
                             </div>
                         },
                     }
@@ -134,7 +147,13 @@ pub fn devices() -> Html {
     }
 }
 
-fn device_row(d: &Device, web_did: &str, on_delete: &Callback<String>) -> Html {
+fn device_row(
+    d: &Device,
+    web_did: &str,
+    own_key: Option<&PublicKey>,
+    on_share: &Callback<PublicKey>,
+    on_delete: &Callback<String>,
+) -> Html {
     let is_web = d.kind == DeviceKind::Web;
     let label = d.label.clone().unwrap_or_else(|| {
         if is_web {
@@ -162,6 +181,13 @@ fn device_row(d: &Device, web_did: &str, on_delete: &Callback<String>) -> Html {
         Callback::from(move |_: MouseEvent| on_delete.emit(pubkey.clone()))
     };
 
+    let on_share = {
+        let key = d.pubkey;
+        let on_share = on_share.clone();
+        Callback::from(move |_: MouseEvent| on_share.emit(key))
+    };
+    let offer = own_key != Some(&d.pubkey);
+
     html! {
         <div class="device-row">
             <span class="device-row__icon">{ if is_web { "\u{1F511}" } else { "\u{1F5A5}\u{FE0F}" } }</span>
@@ -179,6 +205,11 @@ fn device_row(d: &Device, web_did: &str, on_delete: &Callback<String>) -> Html {
                 </div>
                 <div class="device-row__meta">{ format!("enrolled {enrolled}") }</div>
             </div>
+            if offer {
+                <button type="button" class="btn device-row__remove" onclick={on_share}>
+                    { "Share vaults" }
+                </button>
+            }
             if !is_web {
                 <button type="button" class="btn btn-danger device-row__remove" onclick={on_del}>
                     { "Remove" }

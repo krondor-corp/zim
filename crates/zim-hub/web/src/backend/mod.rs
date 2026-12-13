@@ -253,3 +253,25 @@ impl Version for HubVersion {
             .map_err(|e| jserr(e.into()))
     }
 }
+
+/// Share vault `id` with `device` (a roster entry), as the enroll wizard
+/// does: open it with this browser's key, seal, save. `Ok(false)` when
+/// the verified manifest already has the device's share, so a re-run
+/// costs nothing. On a head conflict (another device wrote since the
+/// open — the hub answers 409), fast-forward and try once more.
+pub async fn share_vault(id: VaultId, device: &Device) -> Result<bool, String> {
+    let mut fs = WasmFs::open(id, &origin())
+        .await
+        .map_err(|e| jserr(e.into()))?;
+    match fs.share_with(device).await {
+        Ok(shared) => Ok(shared),
+        Err(e) => {
+            let msg = jserr(e.into());
+            if !msg.contains("409") {
+                return Err(msg);
+            }
+            fs.refresh().await.map_err(|e| jserr(e.into()))?;
+            fs.share_with(device).await.map_err(|e| jserr(e.into()))
+        }
+    }
+}

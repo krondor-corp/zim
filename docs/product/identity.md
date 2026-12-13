@@ -101,6 +101,16 @@ mint the required encrypted grant.
 Account sharing is therefore a snapshot of the device roster at share time.
 An existing member must explicitly grant a newly enrolled device access.
 
+The hub's web app offers that grant at enrollment: after the user approves a
+device, it lists the vaults the browser holds that the device is not a member
+of and adds it to the ones the user confirms, sealing in the browser. It adds
+only keys in the account's device roster, sealed to the key agreement key the
+device signed, so it trusts the hub's roster to name the account's devices, as
+genesis sealing already does. Vaults the browser does not hold
+(`zim vault create --private`, or a daemon never paired with the hub) still
+need an explicit share from a device that has them. Nothing is granted
+without the confirmation.
+
 Removing a device from a hub prevents future hub authentication and removes it
 from future DID resolution. It does not remove the key from existing vault
 histories or erase data already received.

@@ -465,6 +465,19 @@ impl<B: BlobStore, L: VaultLog> Vault<B, L> {
         Ok(())
     }
 
+    /// [`Self::add_member`], reporting whether it changed anything:
+    /// `false` when `member` is already in the roster with this key, so
+    /// there is nothing to save. A re-run of a grant is then harmless —
+    /// it neither re-seals nor costs a version.
+    #[allow(clippy::result_large_err)]
+    pub fn grant(&mut self, member: Member) -> Result<bool, VaultError<L::Error>> {
+        if self.roster.kem_pk(&member.sign_id) == Some(&member.kem_pk) {
+            return Ok(false);
+        }
+        self.add_member(member)?;
+        Ok(true)
+    }
+
     /// Remove a member. Their sealed state could derive every later
     /// root key, so the lineage is re-seeded and re-sealed to everyone
     /// remaining, from the KEM keys in the roster. Returns whether

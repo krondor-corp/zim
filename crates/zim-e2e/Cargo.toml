@@ -28,3 +28,5 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 zim-api = { path = "../zim-api", features = ["hub", "vault"] }
 zim-core = { path = "../zim-core" }
 zim-crypto = { path = "../zim-crypto" }
+# The hub web app's share-wizard decisions (`device_share`), run natively.
+zim-hub-wasm = { path = "../zim-hub/wasm" }

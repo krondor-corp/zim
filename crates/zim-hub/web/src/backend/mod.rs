@@ -18,6 +18,7 @@ use zim_api::hub::{Device, Me, VaultItem};
 use zim_api::Url;
 use zim_core::fs::EntryKind;
 use zim_core::vault::{VaultId, VaultInfo, VersionSummary};
+use zim_wasm::device_share::Held;
 use zim_wasm::{WasmFs, WasmVersion, BLOB_PENDING};
 use zim_web::backend::{Backend, OpenVault, ReadError, Version};
 use zim_web::util::{jserr, sleep};
@@ -260,4 +261,46 @@ impl Version for HubVersion {
             .await
             .map_err(|e| jserr(e.into()))
     }
+}
+
+/// Share vault `id` with `device` (a roster entry), as the enroll wizard
+/// does: open it with this browser's key, seal, save. `Ok(false)` when
+/// the verified manifest already has the device's share, so a re-run
+/// costs nothing. On a head conflict (another device wrote since the
+/// open — the hub answers 409), fast-forward and try once more.
+pub async fn share_vault(id: VaultId, device: &Device) -> Result<bool, String> {
+    let mut fs = WasmFs::open(id, &origin())
+        .await
+        .map_err(|e| jserr(e.into()))?;
+    match fs.share_with(device).await {
+        Ok(shared) => Ok(shared),
+        Err(e) => {
+            let msg = jserr(e.into());
+            if !msg.contains("409") {
+                return Err(msg);
+            }
+            fs.refresh().await.map_err(|e| jserr(e.into()))?;
+            fs.share_with(device).await.map_err(|e| jserr(e.into()))
+        }
+    }
+}
+
+/// The vaults in the account's index, each with its members. The hub
+/// can't see who a vault's members are, so this opens every vault, one
+/// at a time, and reads the roster it validated. A vault that won't open
+/// for this key is left out: the browser couldn't share it anyway.
+pub async fn held_vaults() -> Result<Vec<Held>, String> {
+    let known = WasmFs::known(&origin())
+        .await
+        .map_err(|e| jserr(e.into()))?;
+    let mut held = Vec::with_capacity(known.len());
+    for (vault_id, name) in known {
+        if let Ok(fs) = WasmFs::open(vault_id, &origin()).await {
+            held.push(Held {
+                vault: VaultItem { vault_id, name },
+                members: fs.info().members,
+            });
+        }
+    }
+    Ok(held)
 }

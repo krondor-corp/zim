@@ -827,6 +827,23 @@ td code { font-size: 0.75rem; }
 .device-row__meta { font-size: 0.72rem; color: hsl(var(--muted-foreground)); }
 .device-row__remove { padding: 0.15rem 0.6rem; font-size: 0.75rem; flex-shrink: 0; }
 
+/* Device-share wizard (/devices/share): vault checklist + progress rows. */
+.settings-card__foot:has(> :nth-child(2)) { gap: 0.5rem; }
+.share-list { display: flex; flex-direction: column; gap: 0.15rem; }
+.share-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.25rem;
+  font-size: 0.9rem;
+}
+label.share-row { cursor: pointer; }
+.share-row__name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-row__status { margin-left: auto; font-size: 0.78rem; color: hsl(var(--muted-foreground)); text-align: right; }
+.share-row__retry { padding: 0.1rem 0.5rem; font-size: 0.75rem; flex-shrink: 0; }
+.share-note { font-size: 0.8rem; margin: 0.75rem 0 0; }
+.notice .btn { padding: 0.2rem 0.6rem; font-size: 0.78rem; }
+
 @media (max-width: 768px) {
   .settings-shell { flex-direction: column; align-items: stretch; gap: 1.25rem; }
   .settings-nav {

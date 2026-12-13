@@ -7194,6 +7194,7 @@ dependencies = [
  "zim-api",
  "zim-core",
  "zim-crypto",
+ "zim-hub-wasm",
 ]
 
 [[package]]
@@ -7249,6 +7250,7 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "bytes",
+ "chrono",
  "console_error_panic_hook",
  "futures",
  "getrandom 0.3.4",

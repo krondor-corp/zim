@@ -35,6 +35,7 @@ anyhow = { workspace = true }
 async-trait = "0.1"
 # Fetch a history page's manifests concurrently.
 futures = { workspace = true }
+chrono = { workspace = true }
 blake3 = "1"
 bytes = { workspace = true }
 # wasm is single-threaded; SendWrapper lets the !Send `fetch` future
@@ -61,3 +62,4 @@ zim-did = { path = "../../zim-did" }
 [dev-dependencies]
 wasm-bindgen-test = "0.3"
 futures = { workspace = true }
+chrono = { workspace = true }

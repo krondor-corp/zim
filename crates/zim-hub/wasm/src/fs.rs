@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 
 use zim_api::hub::mirror::{self, PublicationRequest, PublishRequest, UnpublishRequest};
 use zim_api::hub::web_key::{self, HubVault, WebKey};
+use zim_api::hub::Device;
 use zim_core::vault::{VaultId, VaultInfo};
 
 use crate::api::{self, SdkTransport};
@@ -132,6 +133,23 @@ impl WasmFs {
         web_key::call(&self.transport, req)
             .await
             .map_err(|e| JsError::new(&format!("publish: {e}")))
+    }
+
+    /// Make `device`, an entry from the account's device roster, a
+    /// member of this vault, and save: one new version, which the hub
+    /// announces to the account's daemons, the device included. Sealed
+    /// to the key agreement key the device signed. A no-op (`false`, no
+    /// version) when the roster this handle validated already lists it.
+    pub async fn share_with(&mut self, device: &Device) -> Result<bool, JsError> {
+        let member = crate::device_share::member(device).map_err(|e| JsError::new(&e))?;
+        let granted = self
+            .vault
+            .grant(member)
+            .map_err(|e| JsError::new(&format!("seal to the device: {e}")))?;
+        if granted {
+            self.save().await?;
+        }
+        Ok(granted)
     }
 
     /// Stop publishing through the hub's gateway.

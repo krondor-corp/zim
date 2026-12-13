@@ -98,7 +98,22 @@ impl Hub {
         Ok(())
     }
 
-    /// Give `email` an account holding `devices`.
+    /// The hub's node id: what a browser-made vault lists as a sync peer
+    /// (the browser reads it off the hub's DID document; the dev route
+    /// is quicker here).
+    pub fn node_id(&self) -> Result<zim_crypto::PublicKey> {
+        let addr: serde_json::Value =
+            reqwest::blocking::get(format!("{}/_dev/peer/addr", self.url()))?
+                .error_for_status()?
+                .json()?;
+        let id = addr["node_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("no node id in the hub's peer address"))?;
+        zim_crypto::PublicKey::from_hex(id).map_err(|e| anyhow!("hub node id {id}: {e}"))
+    }
+
+    /// Give `email` an account holding `devices` (added to the account
+    /// if it exists).
     pub fn enroll(&self, email: &str, devices: &[Device]) -> Result<()> {
         let args: Vec<String> = devices
             .iter()

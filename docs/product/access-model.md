@@ -28,7 +28,10 @@ There are two things a vault can be shared with:
 
 Adding an account creates a share for each of its device keys. New devices do not retroactively gain old vault secrets;
 an existing member must explicitly grant them access. A member added at one
-version cannot open earlier ones.
+version cannot open earlier ones. The hub's web app offers that grant when a
+device enrolls (see [Identity And Devices](identity.md#enrollment-and-sharing));
+it is still an explicit, confirmed act, and makes the device a full member like
+any other share.
 
 A vault's name is not shared. Each device keeps its own label for a vault, so
 a vault that arrives by sharing starts with a placeholder name until it is

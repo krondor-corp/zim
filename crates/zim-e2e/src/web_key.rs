@@ -73,6 +73,54 @@ impl WebKeyActor {
         Ok(self.runtime.block_on(self.web_key.open(id))?)
     }
 
+    /// The account's device roster, as the hub serves it.
+    pub fn devices(&self) -> Result<Vec<zim_api::hub::Device>> {
+        let roster = self
+            .runtime
+            .block_on(call(&self.transport, zim_api::hub::DevicesRequest))?;
+        Ok(roster.devices)
+    }
+
+    /// Mint a vault with this key as its only member and `sync` as its
+    /// sync peers, as the browser does before any other device exists,
+    /// and write `contents` at `path`.
+    pub fn create(
+        &self,
+        label: &str,
+        sync: &[zim_crypto::PublicKey],
+        path: &str,
+        contents: &[u8],
+    ) -> Result<HubVault<BearerTransport>> {
+        let me = zim_core::fs::Member {
+            sign_id: self.key.public(),
+            kem_pk: self.key.kem().public(),
+        };
+        let path = AbsPath::new(path).ok_or_else(|| anyhow!("bad path {path}"))?;
+        self.runtime.block_on(async {
+            let mut vault = self.web_key.create(label.to_string(), &[me], sync).await?;
+            vault
+                .fs()
+                .add(&path, std::io::Cursor::new(contents.to_vec()))
+                .await?;
+            vault.save().await?;
+            Ok(vault)
+        })
+    }
+
+    /// Make `member` a member of `vault` and save, as the share wizard
+    /// does: `false`, and no new version, when it already is one.
+    pub fn grant(
+        &self,
+        vault: &mut HubVault<BearerTransport>,
+        member: zim_core::fs::Member,
+    ) -> Result<bool> {
+        let granted = vault.grant(member)?;
+        if granted {
+            self.runtime.block_on(vault.save())?;
+        }
+        Ok(granted)
+    }
+
     pub fn cat(&self, vault: &HubVault<BearerTransport>, path: &str) -> Result<String> {
         let path = AbsPath::new(path).ok_or_else(|| anyhow!("bad path {path}"))?;
         let bytes = self.runtime.block_on(vault.fs().cat(&path))?;

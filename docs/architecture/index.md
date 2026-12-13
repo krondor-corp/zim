@@ -35,7 +35,12 @@ zim-did  -> zim-crypto
   host's SDK.
 - `zim-hub/web` is the hub's app: `zim-web` over a `Backend` built on
   `zim-hub/wasm`. With the SDK, it keeps plaintext vault operations in the
-  browser.
+  browser. Its own routes ahead of `zim-web`'s are `/admin` and
+  `/devices/share?device=<key>`, the wizard that shares existing vaults with
+  a newly enrolled device ([sharing](vaults/sharing.md#sharing-with-a-newly-enrolled-device-browser));
+  a sign-in notice offers that wizard while any daemon is missing vaults.
+  Account-level features like these live in the hub app, not behind the
+  `Backend` seam, so the desktop app carries no stub for them.
 - `zim-desktop-ipc` is the contract between the desktop shell and its web app (typed arguments, results and one error enum), compiled by both ends. It is its own crate because `zim-api` is only the network (HTTP) contract.
 - `zim-desktop` is a Tauri shell, outside the root workspace. It neither
   bundles nor starts a daemon: it connects to the user's running `zim` daemon for

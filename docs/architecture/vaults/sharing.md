@@ -183,6 +183,43 @@ the SDK (`WasmFs::publish`, which seals in the browser). The vault Details
 panel shows whether the signed-in account publishes the vault (the hub's
 `GET …/mirror`), with the link and an Unpublish button.
 
+## Sharing With a Newly Enrolled Device (Browser)
+
+Genesis seals to the account at create time, so a device enrolled later is a
+member of none of the account's existing vaults. The hub's web app adds it
+itself: the web key is a member of every vault the browser created or was
+shared, so it can add the new device like `shares add` does.
+
+- **Trigger** — the approval page (`/auth/device`, server-rendered and
+  key-free) links to `/devices/share?device=<key>`; a sign-in notice opens
+  the same wizard while any daemon on the account is missing a vault the
+  browser holds; the Devices page has a per-device "Share vaults".
+- **Which key** — the `device` parameter only selects an entry of
+  `GET /api/v0/devices`. A key that never appears there (polled for a device
+  code's lifetime, since enrollment lands on the daemon's next poll) is
+  refused and never sealed to. Only daemons are offered vaults
+  (`zim_wasm::device_share::offerable`): see Delivery.
+- **Which vaults** — the hub cannot see members, so the browser opens every
+  vault in the account index, one at a time, and reads the roster it
+  validated (`backend::held_vaults`). It offers the ones the device is not a
+  member of (`device_share::missing`). The sign-in notice skips this when
+  there is no other daemon to offer anything to.
+- **Sealing** — `WasmFs::share_with` builds the member from the roster
+  entry's `kem_key`, checked against the device's own key
+  (`device_share::member`), then `Vault::grant` (a no-op when the roster
+  already lists that member with that key, so a re-run costs nothing) and
+  saves. A conflicting write fast-forwards and retries once.
+- **Delivery** — the hub pushes a head the browser writes to the writer's
+  own daemons, the new one included, and that daemon adopts the vault from
+  the hub (a contact after `zim hub login`). A second browser key would hear
+  of a vault only through an invite in its inbox, which the wizard does not
+  send; that is why only daemons are offered. Pushes are fire-and-forget: an
+  offline daemon hears about a vault the next time it changes.
+
+`zim hub login` writes the hub contact right after the poll that enrolls the
+device; the wizard only seals after the user confirms the review step, so in
+practice the contact exists before the first push.
+
 Trusted-contact records still exist, but automatic trusted-contact sharing is
 not wired — genesis members come from the hub's account roster, not the address
 book. Adding a member remains an explicit operation; the deferred

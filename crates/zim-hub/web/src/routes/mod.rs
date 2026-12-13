@@ -1,5 +1,6 @@
 //! The hub app's own routes, ahead of the vault UI's: everything
-//! [`HubRoute::Admin`] doesn't match is [`zim_web::App`]'s.
+//! [`HubRoute::Admin`] and [`HubRoute::DeviceShare`] don't match is
+//! [`zim_web::App`]'s.
 
 use yew::prelude::*;
 use yew_router::prelude::*;
@@ -9,11 +10,15 @@ use zim_web::layouts::PackChrome;
 use zim_web::App;
 
 use crate::pages;
+use crate::util::query_param;
 
 #[derive(Clone, Routable, PartialEq)]
 pub enum HubRoute {
     #[at("/admin")]
     Admin,
+    /// Share existing vaults with a device: `?device=<key hex>`.
+    #[at("/devices/share")]
+    DeviceShare,
     /// Every other path: the vault UI routes it.
     #[not_found]
     #[at("/404")]
@@ -27,6 +32,11 @@ pub fn switch(route: HubRoute, me: &Me, backend: &BackendContext) -> Html {
         HubRoute::Admin => html! {
             <PackChrome crumb="admin">
                 <pages::admin::Admin />
+            </PackChrome>
+        },
+        HubRoute::DeviceShare => html! {
+            <PackChrome crumb="devices">
+                <pages::device_share::DeviceShare device={query_param("device").unwrap_or_default()} />
             </PackChrome>
         },
         HubRoute::App => html! {

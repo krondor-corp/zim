@@ -46,17 +46,21 @@ fn head(node: &Node, bin: &std::path::Path, id: &str) -> Result<Link> {
     Ok(serde_json::from_value(head["link"].clone())?)
 }
 
-pub fn run(harness: &mut Harness, deadline: Duration) -> Result<()> {
+pub fn run(harness: &mut Harness, hub: &Hub, deadline: Duration) -> Result<()> {
     let bin = &harness.zim_bin.clone();
-    scenario(harness, bin, deadline)
+    scenario(harness, hub, bin, deadline)
 }
 
-fn scenario(harness: &mut Harness, bin: &std::path::Path, deadline: Duration) -> Result<()> {
+fn scenario(
+    harness: &mut Harness,
+    hub: &Hub,
+    bin: &std::path::Path,
+    deadline: Duration,
+) -> Result<()> {
     let alice = harness.node("alice")?;
     let mallory = harness.node(REMOVED_MEMBER)?;
 
     // -- The hub, and who is enrolled on it ---------------------------
-    let hub = Hub::boot(bin, &harness.data_root, harness.keep)?;
     let bob = WebKeyActor::new(&hub.url())?;
     // Mallory's second device: enrolled, and no member of anything.
     let mallorys_browser = WebKeyActor::new(&hub.url())?;

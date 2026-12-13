@@ -60,13 +60,18 @@ with a PASS/FAIL exit code — its own daemons on free ports picked at boot
 (fresh homes under `data/e2e/`; the interactive env and other worktrees'
 runs are untouched), fixtures
 through the real CLI, and poll-based cross-node verification (peers
-cross-introduced directly, so no DHT wait). Its last stage boots a real
+cross-introduced directly, so no DHT wait). Its last stages boot a real
 hub (`zim-hub --features dev-login`, built by `make e2e`; filesystem blob
 store, no docker) and runs the "web key resolves and corrects a bad head"
 story: a third daemon, `mallory`, is removed from a vault and pushes a
 stale fork plus an unreadable head; a web key driven through the same
 client the browser uses (`zim_api::hub::web_key`) must reject both, read
-alice's head, and prune (see `crates/zim-e2e/src/bad_head.rs`). Use the manual steps below
+alice's head, and prune (see `crates/zim-e2e/src/bad_head.rs`). The same
+hub then runs the enroll-time share wizard story: carol's web key makes a
+vault alone, her laptop (the `bob` daemon) enrolls afterwards, the wizard's
+decisions (`zim_wasm::device_share`) make it a member, and the laptop must
+adopt the vault and read what was written before it joined (see
+`crates/zim-e2e/src/enroll_share.rs`). Use the manual steps below
 when you need to inspect intermediate state in the *interactive* env;
 the checks are the same.
 

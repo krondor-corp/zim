@@ -1,4 +1,5 @@
-//! `zim peers rm <nick>` — drop an address-book entry.
+//! `zim peers rm <nick>` — drop a peer: every key that goes by the
+//! nick, and for an account every key resolved from it.
 
 use std::fmt;
 
@@ -19,7 +20,8 @@ pub struct Rm {
 #[derive(Debug, serde::Serialize)]
 pub struct RmOutput {
     pub nick: String,
-    pub did: String,
+    /// The `did:key` of every key removed.
+    pub removed: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -49,18 +51,17 @@ impl Op for Rm {
             .await?;
         Ok(RmOutput {
             nick: r.nick,
-            did: r.did,
+            removed: r.removed,
         })
     }
 }
 
 impl fmt::Display for RmOutput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} ({})",
-            ui::failure("removed", &self.nick),
-            ui::dim(&self.did)
-        )
+        write!(f, "{}", ui::failure("removed", &self.nick))?;
+        for did in &self.removed {
+            write!(f, "\n  - {}", ui::dim(did))?;
+        }
+        Ok(())
     }
 }

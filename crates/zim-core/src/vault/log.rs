@@ -4,8 +4,8 @@
 //! records the link (content-addressed pointer to the manifest blob), its
 //! height in the chain, and a back-pointer to the previous entry.
 //!
-//! The [`VaultLog`] trait abstracts the storage backend. Implementers only
-//! need to provide the five core operations; the default [`VaultLog::head`]
+//! The [`VaultLog`] trait abstracts the storage backend. Implementers
+//! provide the core operations; the default [`VaultLog::head`]
 //! method derives the canonical head from `heads` + `height`.
 //!
 //! Concrete implementations live one level up — `SqliteVaultLog` and
@@ -45,6 +45,26 @@ impl Display for Head {
     }
 }
 
+/// The tips of a set of log entries: every entry that no other entry
+/// names as its `previous`, greatest (height, link) first. Shared by
+/// every [`VaultLog`] that keeps whole entries.
+pub fn leaf_tips(entries: &[(Head, Option<Link>)]) -> Vec<Head> {
+    let mut tips: Vec<Head> = entries
+        .iter()
+        .filter(|(head, _)| {
+            !entries.iter().any(|(_, previous)| {
+                previous
+                    .as_ref()
+                    .is_some_and(|p| p.hash() == head.link.hash())
+            })
+        })
+        .map(|(head, _)| head.clone())
+        .collect();
+    tips.sort_by(|a, b| (b.height, &b.link).cmp(&(a.height, &a.link)));
+    tips.dedup();
+    tips
+}
+
 /// Errors that can occur when operating on a vault log.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 pub enum VaultLogError<T> {
@@ -78,7 +98,7 @@ pub enum VaultLogError<T> {
 /// supports forks (multiple heads at the same height) which are resolved
 /// by the sync layer.
 ///
-/// Implementers must provide the five required methods. The `head`,
+/// Implementers provide the required methods. The `head`,
 /// `probe`, and `exponential_sample` methods have default implementations
 /// in terms of the required ones; backends with single-shot query support
 /// (e.g. SQLite `WHERE link IN (…)`) can override `probe` for a faster
@@ -115,6 +135,12 @@ pub trait VaultLog: Send + Sync + Debug + Clone + 'static {
         previous: Option<Link>,
         height: u64,
     ) -> Result<(), VaultLogError<Self::Error>>;
+
+    /// Every tip of the vault: each entry that no other entry names as
+    /// its `previous`, greatest (height, link) first. A member's log
+    /// normally has one; a hub's has one per branch it was pushed,
+    /// valid or not, because it cannot judge them.
+    async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>>;
 
     /// Return the greatest height that has any entries.
     async fn height(&self, id: VaultId) -> Result<u64, VaultLogError<Self::Error>>;
@@ -211,4 +237,22 @@ pub trait VaultLog: Send + Sync + Debug + Clone + 'static {
 
     /// List all vault IDs that have at least one log entry.
     async fn list_vaults(&self) -> Result<Vec<VaultId>, VaultLogError<Self::Error>>;
+
+    /// This peer's local label for the vault — the `name` its entries
+    /// were appended under, or whatever [`set_label`](Self::set_label)
+    /// last set. `None` for an unknown vault, or a log that keeps no
+    /// labels. Labels never leave the peer: the manifest carries no
+    /// name.
+    async fn label(&self, id: VaultId) -> Result<Option<String>, VaultLogError<Self::Error>>;
+
+    /// Drop `links` from the log: they stop being heads, and stop being
+    /// served to anyone who asks for the vault's tips. Used when
+    /// validation rejects a branch (a member's own log), or when a
+    /// member asks a hub to prune one. Unknown links are ignored. The
+    /// blobs are not touched.
+    async fn prune(&self, id: VaultId, links: &[Link]) -> Result<(), VaultLogError<Self::Error>>;
+
+    /// Rename the vault locally.
+    async fn set_label(&self, id: VaultId, label: String)
+        -> Result<(), VaultLogError<Self::Error>>;
 }

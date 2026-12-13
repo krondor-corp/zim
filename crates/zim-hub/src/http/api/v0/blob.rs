@@ -17,8 +17,6 @@
 //! metadata pack, so the browser (`WasmFs`) reads them from the decrypted
 //! manifest it already holds, never as standalone blobs.
 
-use std::str::FromStr;
-
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -55,14 +53,8 @@ async fn write(
     let len = body.len();
     match blobs.put(body.to_vec()).await {
         Ok(hash) => {
-            tracing::info!(hash = %hex::encode(hash.as_bytes()), bytes = len, "blob PUT");
-            (
-                StatusCode::OK,
-                Json(WriteBlobResponse {
-                    hash: hex::encode(hash.as_bytes()),
-                }),
-            )
-                .into_response()
+            tracing::info!(%hash, bytes = len, "blob PUT");
+            (StatusCode::OK, Json(WriteBlobResponse { hash })).into_response()
         }
         Err(e) => {
             tracing::error!("blob put failed: {e}");
@@ -74,12 +66,8 @@ async fn write(
 async fn read(
     State(state): State<AppState>,
     RequireUser(_user): RequireUser,
-    Path(hash_hex): Path<String>,
+    Path(hash): Path<Hash>,
 ) -> Response {
-    let hash = match Hash::from_str(&hash_hex) {
-        Ok(h) => h,
-        Err(_) => return (StatusCode::BAD_REQUEST, "invalid hash").into_response(),
-    };
     let blobs = state.peer.coord().blobs();
     match blobs.get(&hash).await {
         Ok(bytes) => (

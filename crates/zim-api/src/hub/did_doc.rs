@@ -4,13 +4,15 @@ use serde::Deserialize;
 
 use reqwest::{Client as HttpClient, RequestBuilder, Url};
 
+use zim_did::Did;
+
 use crate::ApiRequest;
 
 /// A hub's or user's DID document. We read only `id` here; full
 /// verification-method resolution goes through `zim-did`.
 #[derive(Debug, Deserialize)]
 pub struct DidDoc {
-    pub id: String,
+    pub id: Did,
 }
 
 /// Fetch a DID document by absolute path (e.g. `/.well-known/did.json`

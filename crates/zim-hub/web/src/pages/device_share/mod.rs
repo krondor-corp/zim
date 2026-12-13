@@ -33,9 +33,10 @@ use zim_core::vault::VaultId;
 use zim_crypto::PublicKey;
 use zim_web::routes::Route;
 
-use crate::api::{Device, VaultItem};
+use crate::api::Device;
 use crate::routes::HubRoute;
 use crate::util::dismiss_share;
+use zim_api::hub::VaultItem;
 
 use progress::{share_all, share_one, Action, Progress};
 use view::{device_card, progress_card, review};
@@ -80,7 +81,7 @@ pub fn device_share(props: &Props) -> Html {
     }
 
     let body = match &*phase {
-        Phase::Loading => html! { <p class="muted">{ "Loading\u{2026}" }</p> },
+        Phase::Loading => html! { <p class="muted">{ "Checking your vaults\u{2026}" }</p> },
         Phase::Waiting => html! {
             <section class="settings-card">
                 <div class="settings-card__body">

@@ -12,6 +12,7 @@ use zim_crypto::PublicKey;
 
 use crate::api::{delete_device, fetch_devices, fetch_me, Device, DeviceKind};
 use crate::pages::device_share;
+use zim_wasm::device_share::offerable;
 use zim_web::components::copy_button;
 use zim_web::components::dialog::ConfirmDialog;
 
@@ -46,7 +47,7 @@ pub fn devices() -> Html {
             // The account DID lives on `/me`, not the device roster.
             spawn_local(async move {
                 if let Ok(Some(me)) = fetch_me().await {
-                    web_did.set(me.did);
+                    web_did.set(me.did.to_string());
                 }
             });
             || ()
@@ -54,24 +55,24 @@ pub fn devices() -> Html {
     }
 
     // Which device the user is confirming removal of.
-    let pending = use_state(|| None::<String>);
+    let pending = use_state(|| None::<PublicKey>);
     let on_delete = {
         let pending = pending.clone();
-        Callback::from(move |pubkey: String| pending.set(Some(pubkey)))
+        Callback::from(move |pubkey: PublicKey| pending.set(Some(pubkey)))
     };
     let confirm_delete = {
         let reload = reload.clone();
         let error = error.clone();
         let pending = pending.clone();
         Callback::from(move |_: ()| {
-            let Some(pubkey) = (*pending).clone() else {
+            let Some(pubkey) = *pending else {
                 return;
             };
             pending.set(None);
             let reload = reload.clone();
             let error = error.clone();
             spawn_local(async move {
-                match delete_device(&pubkey).await {
+                match delete_device(pubkey).await {
                     Ok(()) => reload.emit(()),
                     Err(e) => error.set(e),
                 }
@@ -79,7 +80,7 @@ pub fn devices() -> Html {
         })
     };
 
-    // "Share vaults" opens the wizard for any device but this browser.
+    // "Share vaults" opens the wizard, for daemons.
     let navigator = use_navigator();
     let own_key = device_share::web_key().ok();
     let on_share = Callback::from(move |key: PublicKey| {
@@ -100,7 +101,7 @@ pub fn devices() -> Html {
             <p class="page-lead">
                 { "Keys enrolled to your account. A new vault you create in the browser is \
                    shared to " }<strong>{ "every key listed here" }</strong>{ " \u{2014} so a daemon \
-                   only receives shares for vaults created " }<em>{ "after" }</em>{ " it enrolls via " }
+                   only becomes a member of vaults created " }<em>{ "after" }</em>{ " it enrolls via " }
                 <code>{ "zim hub login" }</code>{ ". Use " }<strong>{ "Share vaults" }</strong>
                 { " to give a device the vaults you already have." }
             </p>
@@ -152,7 +153,7 @@ fn device_row(
     web_did: &str,
     own_key: Option<&PublicKey>,
     on_share: &Callback<PublicKey>,
-    on_delete: &Callback<String>,
+    on_delete: &Callback<PublicKey>,
 ) -> Html {
     let is_web = d.kind == DeviceKind::Web;
     let label = d.label.clone().unwrap_or_else(|| {
@@ -162,23 +163,19 @@ fn device_row(
             "daemon".to_string()
         }
     });
-    let enrolled = d
-        .created_at
-        .map(|t| t.format("%Y-%m-%d").to_string())
-        .unwrap_or_default();
-    let pubkey = d.pubkey.to_hex();
+    let enrolled = d.created_at.format("%Y-%m-%d").to_string();
+    let pubkey = d.pubkey;
     // The web key's proper identity is the account `did:web` (reached via the
     // hub) — that's what you share with, not its raw `did:key`. Daemons are
-    // dialed directly, so they show their `did:key` (or hex on an older hub).
+    // dialed directly, so they show their `did:key`.
     let did = if is_web && !web_did.is_empty() {
         web_did.to_string()
     } else {
         d.did().to_string()
     };
     let on_del = {
-        let pubkey = pubkey.clone();
         let on_delete = on_delete.clone();
-        Callback::from(move |_: MouseEvent| on_delete.emit(pubkey.clone()))
+        Callback::from(move |_: MouseEvent| on_delete.emit(pubkey))
     };
 
     let on_share = {
@@ -186,7 +183,7 @@ fn device_row(
         let on_share = on_share.clone();
         Callback::from(move |_: MouseEvent| on_share.emit(key))
     };
-    let offer = own_key != Some(&d.pubkey);
+    let offer = own_key.is_some_and(|me| offerable(d, me));
 
     html! {
         <div class="device-row">

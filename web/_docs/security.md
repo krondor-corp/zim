@@ -7,7 +7,12 @@ order: 7
 
 All vault content is encrypted with ChaCha20-Poly1305 before it leaves
 your device. Only devices holding a share can decrypt. The hub stores
-and relays only ciphertext.
+and serves only ciphertext.
+
+Shares are sealed with a hybrid post-quantum scheme (X25519 combined
+with ML-KEM), and so is the connection between peers. Someone who
+records your data today can't decrypt it later with a quantum computer.
+Device identities and signatures are not post-quantum yet.
 
 ## Device model
 
@@ -24,8 +29,8 @@ and relays only ciphertext.
 - **CLI devices** — Ed25519-signed tokens, minted fresh per request and
   short-lived. No long-lived secret is stored server-side.
 - **Vault access** — per-device shares. Each device is granted access
-  individually; add or revoke a device by adding or removing its share,
-  no key rotation required.
+  individually. Revoking a device replaces the vault's keys for everyone
+  who remains.
 
 ## What the hub cannot do
 
@@ -33,8 +38,19 @@ and relays only ciphertext.
   publish a vault, which hands the hub read access to that vault only.
 - Decrypt your web key (that needs your passphrase, which it never sees).
 - Impersonate you to other peers (that needs your device's private key).
+- See who a vault is shared with, or what you named it. The member list
+  is encrypted inside the vault, and names stay on your devices.
+- Decide what your vault contains. Your devices check every version
+  themselves and ignore anything not written by a current member.
 
-## The hub as a relay
+## What the hub can see
+
+- Your account, your devices' public keys, and when each one syncs.
+- Which vault ids your account uses, how many devices each is shared
+  with, and how much data each holds.
+- Everything in a vault you publish.
+
+## What the hub is for
 
 The hub runs as a peer that pins **ciphertext** for your vaults, so your
 data stays available and syncs between your devices even when some are

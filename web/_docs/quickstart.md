@@ -5,7 +5,7 @@ order: 1
 
 Zim keeps your files and notes in **vaults** — encrypted, versioned
 folders that sync between your browser and your devices. Everything is
-encrypted before it leaves your hands; the hub that stores and relays
+encrypted before it leaves your hands; the hub that stores and serves
 your data only ever sees ciphertext.
 
 The fastest way in is the browser. No installs, three steps.

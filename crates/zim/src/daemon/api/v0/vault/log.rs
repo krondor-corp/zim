@@ -1,7 +1,8 @@
 //! `POST /api/v0/vaults/:vault_id/log` — paginated version chain, newest
 //! first. The daemon twin of the hub's `GET .../log`: same `from`/`limit`
-//! paging and `(height, link)` entries, plus each manifest's plaintext
-//! author so a history view needs no second round trip. Read a listed
+//! paging and `(height, link)` entries, plus each version's author
+//! (decrypted from its roster) so a history view needs no second round
+//! trip. Read a listed
 //! version back with `at` on `ls` / `cat`.
 
 use axum::response::IntoResponse;
@@ -65,7 +66,8 @@ pub async fn handler(
             .get_cbor::<Manifest, _>(&h.link)
             .await
             .ok()
-            .map(|m| m.author().to_hex());
+            .and_then(|m| m.open(vault.private_key()).ok())
+            .map(|open| open.author.to_hex());
         entries.push(LogEntry {
             height: h.height,
             link: h.link,

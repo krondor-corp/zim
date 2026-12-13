@@ -12,7 +12,8 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 use zim_wasm::device_share;
 
-use crate::api::{fetch_devices, fetch_vaults, Device};
+use crate::api::{fetch_devices, Device};
+use crate::backend::held_vaults;
 use crate::pages::device_share::{open, web_key};
 use crate::routes::HubRoute;
 use crate::util::{dismiss_share, share_dismissed};
@@ -86,10 +87,18 @@ pub fn share_prompt() -> Html {
 async fn first_missing() -> Result<Option<(Device, usize)>, String> {
     let web_key = web_key()?;
     let roster = fetch_devices().await?;
-    let vaults = fetch_vaults().await?;
     let dismissed = share_dismissed();
+    // Reading members means opening every vault: skip it when there is
+    // no other device to offer anything to.
+    if !roster
+        .iter()
+        .any(|d| d.pubkey != web_key && !dismissed.contains(&d.pubkey.to_hex()))
+    {
+        return Ok(None);
+    }
+    let held = held_vaults().await?;
     Ok(
-        device_share::devices_missing_vaults(&roster, &web_key, &vaults)
+        device_share::devices_missing_vaults(&roster, &web_key, &held)
             .into_iter()
             .find(|(d, _)| !dismissed.contains(&d.pubkey.to_hex()))
             .map(|(d, n)| (d.clone(), n)),

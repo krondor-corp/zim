@@ -13,6 +13,7 @@ pub mod cat;
 pub mod create;
 pub mod extractor;
 pub mod head;
+pub mod invite;
 pub mod list;
 pub mod log;
 pub mod ls;
@@ -20,6 +21,7 @@ pub mod mkdir;
 pub mod mv;
 pub mod publication;
 pub mod publish;
+pub mod rename;
 pub mod rm;
 pub mod share;
 pub mod shares;
@@ -53,6 +55,7 @@ fn per_vault(state: ServiceState) -> Router<ServiceState> {
         .route("/publication", post(publication::handler))
         .route("/publish", post(publish::handler))
         .route("/unpublish", post(unpublish::handler))
+        .route("/rename", post(rename::handler))
         .route("/sync", post(sync::handler))
         .with_state(state)
 }

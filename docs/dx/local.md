@@ -21,7 +21,7 @@ The app is a window onto the user's own daemon: it bundles no `zim` binary, neve
 - **Ports.** The app uses whatever port the daemon wrote into `daemon.lock`; to point it at a throwaway identity, run the daemon and the app with the same `ZIM_HOME` (and a free `api_port` in that home's `config.toml`).
 - **Default home differs by profile.** Debug builds nest the default home under `debug/` (see `paths::home_dir`), so a debug app looks for a debug daemon's home. Use `ZIM_HOME` to point a debug app at a release daemon.
 - **Releases.** Tagged `zim-v*` releases carry the desktop bundles too (built by `release-desktop.yml`, version stamped from the tag), so every daemon release has a matching app; see [Release Process](../devops/release.md#desktop-app). macOS builds are unsigned: right-click → Open.
-- **The window's app** is `crates/zim-desktop/web`, its own Trunk build: `zim-web` over `DesktopBackend`, which calls the shell through Tauri IPC (`zim-desktop-ipc` types on both ends). It has none of the hub app's surfaces (sign-in, web-key gate, admin, sign-out); its root is the connect screen (`pages/connect.rs`), and its settings page is the node's: identity, daemon/app versions, hub link, peers (`pages/node_settings.rs`). History and vault Details read the daemon's `/log`, `/shares`, and `ls`/`cat` with `at`; Details' Publish section calls `/publication`, `/publish` and `/unpublish`. Its `Trunk.toml` bundles the hub's `static/` assets, which the hub would otherwise serve.
+- **The window's app** is `crates/zim-desktop/web`, its own Trunk build: `zim-web` over `DesktopBackend`, which calls the shell through Tauri IPC (`zim-desktop-ipc` types on both ends). It has none of the hub app's surfaces (sign-in, web-key gate, admin, sign-out); its root is the connect screen (`pages/connect.rs`), and its settings page is the node's: identity, daemon/app versions, hub link, peers (`pages/node_settings.rs`), and mounts (`pages/mounts/`: the daemon's `/api/v0/mounts/*` through the `mount_*` commands, a folder from the system picker via `tauri-plugin-dialog`; a daemon without the `fuse` feature answers 501, shown as `CommandError::MountsUnavailable`). History and vault Details read the daemon's `/log`, `/shares`, and `ls`/`cat` with `at`; Details' Publish section calls `/publication`, `/publish` and `/unpublish`. Its `Trunk.toml` bundles the hub's `static/` assets, which the hub would otherwise serve.
 
 ## Multi-peer dev environment (`bin/dev`)
 
@@ -83,7 +83,7 @@ To add a node: add a `ports.services.<nick>` lane (10 from the others) and a `<n
 
 `make dev` is `./bin/dev --hub` with FUSE on: the whole stack. For anything finer (daemons only, status, a node's CLI), call `./bin/dev` directly.
 
-`make e2e` runs the `zim-e2e` crate: a hermetic one-shot verdict — it spawns its own daemons on free ports picked at boot (bind `127.0.0.1:0`, read the port, release it), with fresh homes under `data/e2e/`, so it never touches the interactive dev env and runs in several worktrees at once, wires peers with direct NodeAddrs (`/api/v0/peers/{addr,introduce}`, no DHT), applies `bin/dev_/fixtures.toml` through the real CLI, and polls cross-node convergence to a deadline (`--deadline`, default 60s). `--keep` leaves the throwaway env running; `--skip-fuse` forces the FUSE block off. Exit code is the verdict. The harness is a crate (not a script) so the hub repo can reuse it against released `zim-cli` binaries after the split.
+`make e2e` runs the `zim-e2e` crate: a hermetic one-shot verdict — it spawns its own daemons on free ports picked at boot (bind `127.0.0.1:0`, read the port, release it), with fresh homes under `data/e2e/`, so it never touches the interactive dev env and runs in several worktrees at once, wires peers with direct NodeAddrs (`/api/v0/peers/{addr,introduce}`, no DHT), applies `bin/dev_/fixtures.toml` through the real CLI, and polls cross-node convergence to a deadline (`--deadline`, default 60s). Its last stage boots a hub (`zim-hub` built with `dev-login`, dev-trust sign-in, filesystem blob store) and a third daemon, mallory, and runs the "web key resolves and corrects a bad head" story through `zim_api::hub::web_key`, the client the browser SDK uses. `--keep` leaves the throwaway env running; `--skip-fuse` forces the FUSE block off. Exit code is the verdict. The harness is a crate (not a script) so the hub repo can reuse it against released `zim-cli` binaries after the split.
 
 ### Per-peer shells
 
@@ -161,8 +161,14 @@ then writes a `hub-session.json` into each node's home and runs `zim hub peers s
 
 ```bash
 ZIM_HUB_HOME=data/zim-hub ZIM_DEV_SEED_EMAIL=dev@example.com \
-  ./target/debug/zim-hub-devseed alice=<pubkey-hex> bob=<pubkey-hex>
+  ./target/debug/zim-hub-devseed alice=<pubkey-hex>,<kem-key> bob=<pubkey-hex>,<kem-key>
 ```
+
+Each argument is `[LABEL=]PUBKEY,KEMKEY[,web]`. The KEM key is the device's signed X-Wing key as `/_status/identity` reports it (`kem_key`). A trailing `,web` enrolls the key as the account's web key instead of a daemon; `make e2e` uses that to give its web-key actor an account without a browser.
+
+**The hub schema is a clean slate.** The migrations are one `CREATE TABLE` per table with no upgrade path from earlier layouts, and manifests moved to format version 2. A hub database or daemon home from before that does not open: run `make dev-clean` (wipes `./data` and the minio bucket) and re-seed.
+
+**Dev-only peer wiring.** A hub built with `dev-login` serves `GET /_dev/peer/addr` (its iroh node id and direct addresses) and `POST /_dev/peer/introduce` (`{node_id, direct_addresses}`), so `zim-e2e` can connect daemons and the hub over loopback without discovery. They do not exist in a release build.
 
 **One-shot.** `./bin/dev --hub` runs the whole sequence: start daemons → wait for them → `hub up` → wait for the hub → `seed` (p2p cross-add, so alice & bob know each other even without the hub) → `hub enroll` (hub rows + `hub peers sync`), then drops you in tmux. Finish by signing into the web view as the seed email and minting your web key.
 

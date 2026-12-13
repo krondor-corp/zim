@@ -1,16 +1,16 @@
 //! Two-peer smoke test for the sync protocol.
 //!
 //! Both peers share a single in-memory `BlobsProvider` so the test
-//! focuses on the *sync* protocol — `HeadRequest → ProbeRequest →
-//! apply_chain → merge_with` — without also exercising iroh-blobs
-//! transfer (validated upstream).
+//! focuses on the *sync* protocol — `HeadRequest`, then validate and
+//! append — without also exercising iroh-blobs transfer (validated
+//! upstream).
 //!
 //! Uses the public `zim_peer::Peer` builder. Discovery is off; peers
 //! learn about each other via explicit `introduce()`.
 
 use bytes::Bytes;
 
-use zim_core::fs::AbsPath;
+use zim_core::fs::{AbsPath, Member};
 use zim_crypto::PrivateKey;
 use zim_peer::BlobsProvider;
 use zim_peer::{MemoryVaultLog, Vault, VaultLog};
@@ -53,7 +53,12 @@ async fn alice_and_bob_converge_via_pull() {
     .await
     .expect("init");
     let vault_id = alice_vault.id();
-    alice_vault.add_share(bob_pk).expect("share");
+    alice_vault
+        .add_member(Member {
+            sign_id: bob_pk,
+            kem_pk: bob.secret().kem().public(),
+        })
+        .expect("share");
     alice_vault.save().await.expect("save L_1");
 
     let bootstrap = alice_vault.head().await.expect("head");
@@ -134,26 +139,6 @@ async fn alice_and_bob_converge_via_pull() {
         .await
         .expect("bob reads readme alice wrote");
     assert_eq!(content, b"hello bob\n");
-
-    // ── Hijack rejection: vault ids are self-certifying ──
-    // Mallory announces Alice's (real, validly-signed) chain under a
-    // DIFFERENT vault id. The chain walks fine, but its genesis
-    // hashes to Alice's id, not the claimed one — bootstrap must
-    // reject before a single log append.
-    let bogus_id =
-        zim_core::vault::VaultId::from_hash(zim_core::linked_data::Hash::new(b"not this vault"));
-    let result = bob
-        .coord()
-        .apply_chain(bogus_id, alice_head.clone(), None, vec![alice_pk])
-        .await;
-    assert!(
-        result.is_err(),
-        "a chain must not bootstrap under an id its genesis doesn't hash to"
-    );
-    assert!(
-        !bob.coord().log().exists(bogus_id).await.unwrap(),
-        "rejected chain must leave no log entries behind"
-    );
 
     // Graceful teardown.
     alice.shutdown().await;

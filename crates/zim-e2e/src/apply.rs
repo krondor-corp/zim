@@ -96,8 +96,9 @@ fn apply_one(harness: &Harness, fixture: &Fixture, default_nick: &str) -> Result
         }
         Fixture::Share { vault, peer, node } => {
             let node = harness.node(&nick(node))?;
-            let peer_key = harness.node(peer)?.id(bin)?;
-            node.cli(bin, &["vault", "shares", "add", vault, &peer_key], None)?;
+            // By nick: a daemon is shared with as a paired contact.
+            harness.node(peer)?;
+            node.cli(bin, &["vault", "shares", "add", vault, peer], None)?;
             println!("  share {vault} → {peer}: ok");
         }
         Fixture::Mv {

@@ -46,7 +46,8 @@ Everything except `zim mount` works identically in the standard build.
 
 ### From source
 
-Needs a Rust toolchain ([rustup.rs](https://rustup.rs)):
+Needs a Rust toolchain ([rustup.rs](https://rustup.rs)) and a C compiler
+(Xcode command line tools on macOS, `build-essential` on Debian/Ubuntu):
 
 ```bash
 cargo install --locked zim-cli --features hub
@@ -105,7 +106,7 @@ The daemon listens on `127.0.0.1:17171` — loopback only. Override the port in 
 ## Desktop app
 
 The desktop app is a window onto the daemon running on your machine: browse,
-edit and publish your vaults without the terminal. It doesn't include a
+edit, publish and mount your vaults without the terminal. It doesn't include a
 daemon of its own, so install the CLI and start the daemon as a service
 first (above).
 

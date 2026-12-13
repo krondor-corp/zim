@@ -30,8 +30,8 @@ but equal-height fork synchronization remains incomplete.
 ## Hubs
 
 A hub improves availability for hosted devices and offline peers by retaining
-signed manifests and encrypted blobs. It authenticates users and controls who
-may use its storage, but it is not a vault shareholder and cannot decrypt vault
+manifests and encrypted blobs. It authenticates users and controls who
+may use its storage, but it is not a vault member and cannot decrypt vault
 content.
 
 See [Vault Architecture](../architecture/vaults/index.md) for implementation

@@ -7,7 +7,8 @@ use wasm_bindgen::prelude::*;
 
 use zim_core::fs::{AbsPath, EntryKind, Fs};
 
-use crate::fs::HubBlobStore;
+use crate::api::SdkTransport;
+use zim_api::hub::web_key::HubBlobStore;
 
 /// `Error.name` of a `cat` failure whose blob the hub doesn't have yet.
 pub const BLOB_PENDING: &str = "BlobPending";
@@ -19,7 +20,7 @@ fn abs(path: &str) -> Result<AbsPath, JsError> {
 /// List a directory: each entry's name and kind, by name. Ordering for
 /// display (directories first) is the caller's.
 pub(crate) async fn ls(
-    fs: &Fs<HubBlobStore>,
+    fs: &Fs<HubBlobStore<SdkTransport>>,
     path: &str,
 ) -> Result<Vec<(String, EntryKind)>, JsError> {
     let entries = fs
@@ -41,7 +42,10 @@ pub(crate) async fn ls(
 
 /// Decrypt a file's plaintext. A blob the hub hasn't mirrored yet fails
 /// with `Error.name` [`BLOB_PENDING`].
-pub(crate) async fn cat(fs: &Fs<HubBlobStore>, path: &str) -> Result<Vec<u8>, JsValue> {
+pub(crate) async fn cat(
+    fs: &Fs<HubBlobStore<SdkTransport>>,
+    path: &str,
+) -> Result<Vec<u8>, JsValue> {
     fs.cat(&abs(path)?).await.map_err(|e| {
         let err = js_sys::Error::new(&format!("cat: {e}"));
         if e.missing_blob().is_some() {

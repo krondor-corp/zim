@@ -17,7 +17,7 @@
 //!
 //! The cache has a single TTL (5 min by default) and is unbounded in
 //! size — fine for the daemon, which only sees a handful of distinct
-//! DIDs (its known peers + relays). Re-evaluate when we add public
+//! DIDs (its known peers + hubs). Re-evaluate when we add public
 //! browsing or any path that resolves arbitrary user DIDs.
 
 use std::collections::HashMap;
@@ -127,10 +127,10 @@ impl DidResolver for HttpDidResolver {
         // The document's `id` should equal what we asked for —
         // mismatch suggests a misconfigured hub serving the wrong
         // identity. We refuse rather than silently trust it.
-        if doc.id != did.as_str() {
+        if doc.id() != did {
             return Err(ResolveError::InvalidDocument(format!(
                 "document id `{}` does not match resolved DID `{}`",
-                doc.id,
+                doc.id(),
                 did.as_str()
             )));
         }

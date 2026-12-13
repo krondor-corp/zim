@@ -35,6 +35,7 @@ anyhow = { workspace = true }
 async-trait = "0.1"
 # Fetch a history page's manifests concurrently.
 futures = { workspace = true }
+chrono = { workspace = true }
 blake3 = "1"
 bytes = { workspace = true }
 # wasm is single-threaded; SendWrapper lets the !Send `fetch` future
@@ -51,8 +52,8 @@ web-sys = { version = "0.3", features = ["console"] }
 # zim-core is iroh-free and wasm-clean by construction (no features).
 zim-core = { path = "../../zim-core" }
 zim-crypto = { path = "../../zim-crypto" }
-# Shared wire types for the hub's vault mirror surface (head/log/blob) —
-# the same definitions the hub server serializes.
+# The hub's vault and account routes and the web-key client over them
+# (`zim_api::hub::web_key`) — the same definitions the hub server serializes.
 zim-api = { path = "../../zim-api", features = ["hub", "vault"] }
 # did:key decode for resolving a user's DID document to its pubkey set.
 # (zim-did is pure — no HTTP stack — so no feature gymnastics needed.)
@@ -61,3 +62,4 @@ zim-did = { path = "../../zim-did" }
 [dev-dependencies]
 wasm-bindgen-test = "0.3"
 futures = { workspace = true }
+chrono = { workspace = true }

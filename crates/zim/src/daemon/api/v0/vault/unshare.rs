@@ -33,12 +33,21 @@ pub async fn handler(
     Json(req): Json<UnshareRequest>,
 ) -> Result<impl IntoResponse, UnshareError> {
     let identity = Did::parse(&req.peer).map_err(|e| UnshareError::BadPeer(e.to_string()))?;
-    let peer = zim_did::resolve_pubkey(&identity, state.resolver().as_ref())
+    // Every client the DID names loses access: one for a `did:key`,
+    // the whole device set for a `did:web`. Removing a member re-seeds
+    // the root lineage and re-seals it to everyone who stays.
+    let reaches = zim_did::resolve_reaches(&identity, state.resolver().as_ref())
         .await
         .map_err(|e| UnshareError::BadPeer(e.to_string()))?;
-    vault
-        .remove_share(peer)
-        .map_err(|e| UnshareError::Unshare(e.to_string()))?;
+    let mut removed = false;
+    for reach in &reaches {
+        removed |= vault
+            .remove_member(&reach.client)
+            .map_err(|e| UnshareError::Unshare(e.to_string()))?;
+    }
+    if !removed {
+        return Err(UnshareError::NotAMember(req.peer));
+    }
     let link = vault
         .save()
         .await
@@ -65,6 +74,8 @@ pub enum UnshareError {
     Vault(#[from] VaultLookupError),
     #[error("invalid peer DID: {0}")]
     BadPeer(String),
+    #[error("{0} is not a member of this vault")]
+    NotAMember(String),
     #[error("unshare: {0}")]
     Unshare(String),
     #[error("save: {0}")]
@@ -77,6 +88,9 @@ impl IntoResponse for UnshareError {
             UnshareError::Vault(e) => vault_lookup_response(e),
             UnshareError::BadPeer(_) => {
                 (http::StatusCode::BAD_REQUEST, self.to_string()).into_response()
+            }
+            UnshareError::NotAMember(_) => {
+                (http::StatusCode::NOT_FOUND, self.to_string()).into_response()
             }
             _ => (http::StatusCode::INTERNAL_SERVER_ERROR, self.to_string()).into_response(),
         }

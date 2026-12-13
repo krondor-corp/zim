@@ -1,77 +1,59 @@
-//! Log-only chain pull for relay-mode peers (hubs, future browser
+//! Log-only chain pull for mirroring peers (hubs, future browser
 //! mirrors).
 //!
-//! Mirrors what `SyncCoordinator::apply_chain` does, but without
-//! constructing a `Vault` (and therefore without requiring a `Share`
-//! on the manifest or any decryption). Walks the chain by re-decoding
-//! manifest blobs and following their `previous` links; for each
-//! step it appends the entry to the log and pulls the pinned content
-//! blobs.
+//! What a peer that is not a member of the vault does with a pushed
+//! head. It cannot open a roster, so it cannot validate anything: it
+//! walks the chain by decoding the plaintext half of each manifest and
+//! following `previous` links, appends every entry to its log and
+//! pulls the pinned content blobs. Judging the chain is left to
+//! members (`zim_core::vault::validate`).
 //!
-//! Used by `SyncCoordinator::pull_from_peer` when the local peer
-//! doesn't hold a share for the vault — the hub-mirror path.
+//! Used by `SyncCoordinator::pull_from_peer` when no share opens with
+//! the local key — the hub-mirror path.
 
 use crate::blobs::BlobsProvider;
 use crate::iroh::{Downloader, Endpoint, Shuffled};
 use zim_core::blobs::BlobStore;
 use zim_core::fs::Manifest;
 use zim_core::linked_data::{Hash, Link};
-use zim_core::vault::{Head, VaultId, VaultLog};
+use zim_core::vault::{default_label, Head, VaultId, VaultLog, VaultLogError};
 use zim_crypto::PublicKey;
 
-/// Walk the chain backward from `target_link`, appending each
-/// (manifest, link) into `log` and downloading every pinned content
-/// hash. No decryption — the manifest blob is plaintext DAG-CBOR.
+/// Walk the chain backward from `target`, appending each manifest to
+/// `log` and downloading every pinned content hash. No decryption —
+/// the walk reads only the plaintext half of each manifest.
 ///
-/// `ancestor` (when supplied) bounds the walk: if we encounter it,
-/// we stop. Pass `None` to fetch from genesis (first-contact
-/// mirroring).
-#[allow(clippy::too_many_arguments)]
+/// The walk stops at the first manifest the log already holds, or at
+/// genesis. Height plays no part: a branch that forks below our
+/// highest entry, or ends lower than it, is stored like any other. A
+/// hub keeps every branch because it cannot tell which one is valid.
 pub async fn apply_chain_log_only<L: VaultLog>(
     vault_id: VaultId,
     target: Head,
-    ancestor: Option<Link>,
     peer_id: PublicKey,
     blobs: &BlobsProvider,
     log: &L,
     endpoint: &Endpoint,
 ) -> anyhow::Result<()> {
-    // No-op if we already have this height.
-    if log
-        .exists(vault_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("log.exists({vault_id}): {e}"))?
-    {
-        let ours = log
-            .head(vault_id, None)
+    let held = |link: Link| async move {
+        log.has(vault_id, link)
             .await
-            .map_err(|e| anyhow::anyhow!("log.head({vault_id}): {e}"))?;
-        if ours.height >= target.height {
-            return Ok(());
-        }
-    }
+            .map(|heights| !heights.is_empty())
+            .map_err(|e| anyhow::anyhow!("log.has({vault_id}): {e}"))
+    };
 
-    // Pre-download the head manifest blob so the loop below can
-    // decode it.
-    let target_link = target.link;
-    let head_hash = target_link.hash();
-    download_hash(head_hash, &[peer_id], blobs, endpoint)
-        .await
-        .map_err(|e| anyhow::anyhow!("download head manifest blob {head_hash}: {e}"))?;
-
-    // Walk the chain target_link → ancestor (or genesis), collecting
-    // each (manifest, link) pair.
+    // Walk target → first held manifest (or genesis), collecting each
+    // (manifest, link) pair.
     let mut manifests: Vec<(Manifest, Link)> = Vec::new();
-    let stop = ancestor.as_ref();
-    let mut current_link = target_link.clone();
+    let mut current_link = target.link.clone();
     loop {
-        download_hash(current_link.hash(), &[peer_id], blobs, endpoint).await?;
-        let manifest: Manifest = blobs.get_cbor(&current_link).await?;
-
-        if stop.is_some_and(|sl| sl == &current_link) {
+        if held(current_link.clone()).await? {
             break;
         }
-
+        download_hash(current_link.hash(), &[peer_id], blobs, endpoint)
+            .await
+            .map_err(|e| anyhow::anyhow!("download manifest blob {}: {e}", current_link.hash()))?;
+        let manifest: Manifest = blobs.get_cbor(&current_link).await?;
         manifests.push((manifest.clone(), current_link.clone()));
 
         if *manifest.previous() == Link::default() {
@@ -95,38 +77,28 @@ pub async fn apply_chain_log_only<L: VaultLog>(
         }
     }
 
-    // Append every entry and download every pin. Pin downloads use
-    // the manifest's shareholders as discovery hints (same logic as
-    // `Vault::download_pins`).
+    // Append every entry and download every pin from the peer that
+    // pushed: who else holds the vault is in the roster, which a hub
+    // cannot read.
     for (manifest, link) in &manifests {
-        let previous = {
-            let p = manifest.previous().clone();
-            if p == Link::default() {
-                None
-            } else {
-                Some(p)
-            }
-        };
-        log.append(
-            vault_id,
-            manifest.name().to_string(),
-            link.clone(),
-            previous,
-            manifest.height(),
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("log.append height {}: {e}", manifest.height()))?;
-
-        let pin_peers: Vec<PublicKey> = manifest
-            .shares()
-            .iter()
-            .filter_map(|(_, share)| share.identity().pubkey())
-            .collect();
-        if pin_peers.is_empty() {
-            continue;
+        let previous = (!manifest.is_genesis()).then(|| manifest.previous().clone());
+        let appended = log
+            .append(
+                vault_id,
+                default_label(vault_id),
+                link.clone(),
+                previous,
+                manifest.height(),
+            )
+            .await;
+        // Two pushes of one branch can race; the second finds it there.
+        match appended {
+            Ok(()) | Err(VaultLogError::Conflict) => {}
+            Err(e) => anyhow::bail!("log.append height {}: {e}", manifest.height()),
         }
+
         for hash in manifest.pins().iter() {
-            download_hash(*hash, &pin_peers, blobs, endpoint).await?;
+            download_hash(*hash, &[peer_id], blobs, endpoint).await?;
         }
     }
 

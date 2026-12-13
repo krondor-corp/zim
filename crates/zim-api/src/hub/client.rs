@@ -4,15 +4,16 @@
 //! instead of this.
 
 use reqwest::Url;
-use zim_crypto::{PrivateKey, PublicKey};
+use zim_crypto::{KemPublicKey, PrivateKey, PublicKey};
 
 use crate::{ApiError, Client};
 
-use zim_core::fs::Share;
 use zim_core::vault::VaultId;
+use zim_crypto::SealedShare;
 use zim_did::{Did, DidResolver};
 
-use super::devices::{Device, DevicesRequest};
+use super::account::{encode_blob, InviteRequest};
+use super::devices::{DevicesRequest, DevicesResponse};
 use super::did_doc::{DidDoc, DidDocRequest};
 use super::jwt;
 use super::mirror::{gateway_url, PublicationRequest, PublishRequest, UnpublishRequest};
@@ -46,9 +47,9 @@ impl HubClient {
         self.self_pubkey
     }
 
-    /// `GET /api/v0/devices` — the account's device roster.
-    pub async fn devices(&self) -> Result<Vec<Device>, ApiError> {
-        Ok(self.client.call(DevicesRequest).await?.devices)
+    /// `GET /api/v0/devices` — the account and its device roster.
+    pub async fn roster(&self) -> Result<DevicesResponse, ApiError> {
+        self.client.call(DevicesRequest).await
     }
 
     /// `GET /api/v0/vaults/{id}/mirror` — whether this account publishes
@@ -63,7 +64,7 @@ impl HubClient {
 
     /// `PUT /api/v0/vaults/{id}/mirror` — publish the vault through the
     /// hub's gateway with `share`, sealed to the hub's key.
-    pub async fn publish(&self, vault_id: VaultId, share: Share) -> Result<(), ApiError> {
+    pub async fn publish(&self, vault_id: VaultId, share: SealedShare) -> Result<(), ApiError> {
         self.client.call(PublishRequest { vault_id, share }).await
     }
 
@@ -73,19 +74,44 @@ impl HubClient {
     }
 
     /// Where the hub's public gateway serves vault `vault_id`.
+    /// Drop `invite` (already sealed to the recipient) in the inbox of
+    /// the account whose web key is `recipient`.
+    pub async fn invite(&self, recipient: PublicKey, invite: &[u8]) -> Result<(), ApiError> {
+        self.client
+            .call(InviteRequest {
+                recipient,
+                blob: encode_blob(invite),
+            })
+            .await
+    }
+
     pub fn gateway_url(&self, vault_id: VaultId) -> Url {
         gateway_url(self.client.base(), vault_id)
     }
 
     /// The hub's own identity key: its `/.well-known/did.json` DID,
-    /// resolved. The `via` for web devices, and the recipient of a
-    /// publish grant.
+    /// resolved. What a vault lists in its `sync` peers to be mirrored
+    /// on this hub.
     pub async fn hub_key(&self, resolver: &dyn DidResolver) -> Result<PublicKey, ApiError> {
-        let doc = self.did_doc("/.well-known/did.json").await?;
-        let did = Did::parse(&doc.id).map_err(|e| ApiError::Other(e.to_string()))?;
+        let did = self.hub_did().await?;
         zim_did::resolve_pubkey(&did, resolver)
             .await
             .map_err(|e| ApiError::Other(e.to_string()))
+    }
+
+    /// The hub's key agreement key, which its document binds to its
+    /// identity key: what a publish grant is sealed to.
+    pub async fn hub_kem_key(&self, resolver: &dyn DidResolver) -> Result<KemPublicKey, ApiError> {
+        let did = self.hub_did().await?;
+        let doc = resolver
+            .resolve(&did)
+            .await
+            .map_err(|e| ApiError::Other(e.to_string()))?;
+        Ok(doc.first_key().kem_pk().clone())
+    }
+
+    async fn hub_did(&self) -> Result<Did, ApiError> {
+        Ok(self.did_doc("/.well-known/did.json").await?.id)
     }
 
     /// Fetch a DID document by absolute path (public, no auth).

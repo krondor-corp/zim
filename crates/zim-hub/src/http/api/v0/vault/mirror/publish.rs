@@ -1,39 +1,35 @@
 //! `PUT /api/v0/vaults/{vault_id}/mirror` — publish the vault through the
 //! gateway with a detached share sealed to the hub.
 //!
-//! Publishing also makes the hub *hold* the vault: it pulls it right away
-//! from the caller's daemons (a daemon-only vault has never been pushed
-//! here), then its periodic sweep keeps it current from the vault's
-//! shareholders, and pushes from the publisher's devices are accepted
-//! (see [`crate::accept`]).
+//! Publishing is out of band of the sync protocol: the share goes in
+//! no manifest and the hub joins no roster. It also makes the hub *hold*
+//! the vault: it pulls it right away from the caller's daemons (a
+//! daemon-only vault has never been pushed here), and pushes from the
+//! publisher's devices are accepted (see [`crate::accept`]).
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use zim_api::hub::PublishBody;
 use zim_core::vault::VaultId;
-use zim_did::Did;
 use zim_peer::{Effect, VaultLog};
 
-use crate::access::can_access_vault;
 use crate::database::models::{PeerKind, UserPeer, VaultMirror};
+use crate::http::api::body::ApiJson;
 use crate::http::auth::RequireUser;
+use crate::http::gateway::open_grant;
 use crate::state::AppState;
 
 pub async fn handler(
     State(state): State<AppState>,
     RequireUser(user): RequireUser,
     Path(vault_id): Path<VaultId>,
-    Json(body): Json<PublishBody>,
+    ApiJson(body): ApiJson<PublishBody>,
 ) -> Response {
-    let hub = Did::from_key(&state.peer.id());
-    if body.share.identity() != &hub {
-        return (StatusCode::BAD_REQUEST, "share is not sealed to this hub").into_response();
-    }
-    // A vault the hub already holds must be the caller's. One it doesn't
-    // hold yet is checked when it's served: the grant counts only while
-    // the user owns a shareholder key on the head.
+    // A vault the hub already holds is checked now: the share must
+    // resolve a head for the hub, and the caller must be a member in
+    // the roster it decrypts. One the hub doesn't hold yet is checked the
+    // same way when it's served.
     let held = state
         .peer
         .coord()
@@ -41,10 +37,19 @@ pub async fn handler(
         .exists(vault_id)
         .await
         .unwrap_or(false);
-    if held && !can_access_vault(&state, &user, vault_id).await {
-        return (StatusCode::NOT_FOUND, "vault not found").into_response();
+    let grant = VaultMirror {
+        user_id: user.id(),
+        share: body.share,
+        anchor: None,
+    };
+    if held && open_grant(&state, vault_id, &grant).await.is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            "share does not open this vault for the hub, or you are not a member of it",
+        )
+            .into_response();
     }
-    if let Err(e) = VaultMirror::publish(vault_id, user.id(), &body.share, &state.db).await {
+    if let Err(e) = VaultMirror::publish(vault_id, user.id(), &grant.share, &state.db).await {
         tracing::error!(%vault_id, "record mirror grant: {e}");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
@@ -67,9 +72,7 @@ async fn pull_from_daemons(state: &AppState, user_id: uuid::Uuid, vault_id: Vaul
         if device.peer_kind() != Some(PeerKind::Daemon) {
             continue;
         }
-        let Some(peer_id) = device.peer_pubkey() else {
-            continue;
-        };
+        let peer_id = device.peer_pubkey();
         if let Err(e) = state
             .peer
             .coord()

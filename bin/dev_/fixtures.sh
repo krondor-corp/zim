@@ -145,23 +145,19 @@ fixture_dir() { # vault path node
     fi
 }
 
+# Shares by nick: a daemon is shared with as a paired contact (see
+# `peers add --kem-key` in seed.sh), never by a bare did:key.
 fixture_share() { # vault peer node
     local vault="$1" peer="$2" node="$3"
-    local peer_key
-    peer_key="$(node_id "$peer")"
-    if [[ -z "$peer_key" ]]; then
-        echo -e "${RED}share: could not resolve pubkey for '$peer'${NC}"
-        return 1
-    fi
     echo -e "${BLUE}share: $vault → $peer (on $node)${NC}"
     # Give discovery a moment so the fire-and-forget OfferShare lands;
     # the share is recorded (and re-announced by the reconcile sweep)
     # either way.
     if wait_dialable "$node" "$peer"; then
-        fix_cli "$node" vault shares add "$vault" "$peer_key" >/dev/null 2>&1 \
+        fix_cli "$node" vault shares add "$vault" "$peer" >/dev/null 2>&1 \
             && echo -e "  ${GREEN}shared (reachable)${NC}" && return 0
     else
-        fix_cli "$node" vault shares add "$vault" "$peer_key" >/dev/null 2>&1 \
+        fix_cli "$node" vault shares add "$vault" "$peer" >/dev/null 2>&1 \
             && echo -e "  ${YELLOW}shared (unreachable — syncs when discovery converges)${NC}" && return 0
     fi
     echo -e "  ${RED}FAILED${NC}"

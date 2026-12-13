@@ -5,8 +5,9 @@ use std::rc::Rc;
 use yew::prelude::*;
 use zim_core::vault::VaultId;
 
-use crate::api::{Device, VaultItem};
+use crate::api::Device;
 use crate::backend::share_vault;
+use zim_api::hub::VaultItem;
 
 /// Share each vault in turn — one open + one version each, with
 /// progress as it goes.

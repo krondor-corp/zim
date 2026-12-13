@@ -18,6 +18,15 @@ node_id() {
     seed_cli "$1" id 2>/dev/null | tail -1
 }
 
+# A node's signed X-Wing KEM key (text form), as its identity endpoint
+# reports it — what the hub registers alongside the pubkey.
+node_kem_key() {
+    local port
+    port="$(get_api_port "$1")" || return 1
+    curl -sf "http://127.0.0.1:$port/_status/identity" \
+        | sed -n 's/.*"kem_key":"\([^"]*\)".*/\1/p'
+}
+
 # Cross-introduce every daemon's iroh NodeAddr to every other, so
 # local dials go direct over loopback instead of waiting on pkarr/DHT
 # discovery. This is what makes seeded e2e runs deterministic and
@@ -78,16 +87,18 @@ cmd_seed() {
         seed_cli "$n" init >/dev/null 2>&1 || true
     done
 
+    # Direct NodeAddr exchange: local dials skip DHT discovery entirely.
+    # First, because adding a peer pings it for its KEM key.
+    introduce_all "${nodes[@]}"
+
     # Cross-add address books so shares are accepted + peers dialable.
     for a in "${nodes[@]}"; do
         for b in "${nodes[@]}"; do
             [[ "$a" == "$b" ]] && continue
-            seed_cli "$a" peers add "$b" "$(node_id "$b")" >/dev/null 2>&1 || true
+            seed_cli "$a" peers add "$b" "$(node_id "$b")" >/dev/null \
+                || echo -e "  ${YELLOW}$a${NC} could not add $b (is it up?)"
         done
     done
-
-    # Direct NodeAddr exchange: local dials skip DHT discovery entirely.
-    introduce_all "${nodes[@]}"
 
     # Data + FUSE checks are declarative — see fixtures.toml.
     fixtures_apply || return 1

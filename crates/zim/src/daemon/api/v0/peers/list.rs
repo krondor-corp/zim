@@ -3,6 +3,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use reqwest::{Client, RequestBuilder, Url};
 use serde::{Deserialize, Serialize};
+use zim_did::{KeyReach, WebDid};
 
 use crate::daemon::api::client::ApiRequest;
 use crate::ServiceState;
@@ -17,15 +18,20 @@ pub struct ListResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeerInfo {
+    /// The user's name for the key. Every key of an account added by
+    /// name carries that name.
     pub nick: String,
-    /// DID URL of the peer.
+    /// The key's own `did:key`.
     pub did: String,
-    /// Whether this contact is trusted (auto-shared into owned vaults).
+    /// Where a push for it is delivered: dialed, or to its hub.
+    pub reach: KeyReach,
+    /// The `did:web` it was resolved from. `None` for a key the peer
+    /// handed us itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<WebDid>,
+    /// Whether this key is trusted (auto-shared into owned vaults).
     #[serde(default)]
     pub trusted: bool,
-    pub added_at: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notes: Option<String>,
 }
 
 pub async fn handler(
@@ -41,11 +47,11 @@ pub async fn handler(
     let peers = entries
         .into_iter()
         .map(|e| PeerInfo {
-            nick: e.nick,
-            did: e.identity.to_string(),
+            did: e.did().to_string(),
+            account: e.account().cloned(),
+            reach: e.reach,
             trusted: e.trusted,
-            added_at: e.added_at,
-            notes: e.notes,
+            nick: e.label,
         })
         .collect();
     Ok((http::StatusCode::OK, Json(ListResponse { peers })).into_response())
@@ -53,7 +59,7 @@ pub async fn handler(
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
-    #[error("load contacts: {0}")]
+    #[error("load peers: {0}")]
     Load(String),
 }
 

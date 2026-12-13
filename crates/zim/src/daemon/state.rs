@@ -114,8 +114,7 @@ impl ServiceState {
         // Inbound acceptance: the daemon gates new vaults on its
         // contacts; the hub passes its own `user_peers`-backed policy.
         let accept = accept.unwrap_or_else(|| {
-            Arc::new(ContactsAcceptPolicy::new(peers.clone(), resolver.clone()))
-                as Arc<dyn AcceptPolicy>
+            Arc::new(ContactsAcceptPolicy::new(peers.clone())) as Arc<dyn AcceptPolicy>
         });
 
         // The reconcile sweep period is a config.toml knob: it's the

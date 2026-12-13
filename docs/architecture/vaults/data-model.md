@@ -15,25 +15,27 @@ genesis yields the claimed hash.
 
 ## Manifest
 
-A manifest is a signed, DAG-CBOR-encoded, content-addressed record. It is not
-encrypted, although it contains encrypted secret shares and encrypted
-directory bodies.
+A manifest is a DAG-CBOR-encoded, content-addressed record with a plaintext
+body and an encrypted roster. The full layout is in
+[Manifest Format And Validation](manifest.md).
 
 Conceptually, it binds:
 
-- vault uniqueness and display metadata,
+- a format version and the vault's genesis nonce,
 - a height and link to the previous manifest,
-- the current shareholder set,
+- one sealed share per member (unaddressed),
 - the encrypted root directory and inline directory metadata,
 - pinned external blob hashes,
-- an encrypted operations-log link and Lamport clock,
-- the author and signature.
+- an encrypted operations-log link,
+- and, inside the encrypted roster: the members, the sync peers, the Lamport
+  clock, the author and the signature.
 
-The signature covers the complete manifest state except the signature value.
-Genesis must be signed by one of its shareholders. Later manifests must be
-signed by a shareholder from the preceding manifest.
+The signature covers the body and the roster contents. Genesis must be signed
+by one of its members. Later manifests must be signed by a member of the
+preceding manifest. Only a member can check either.
 
-There is no separate relay list. Hosted routing is part of a share.
+The manifest carries no vault name; names are local labels (see
+[Sharing](sharing.md#vault-names)).
 
 ## Working Tree
 
@@ -54,10 +56,12 @@ versioned; a save commits the filesystem and operations into a new manifest.
 
 Saving a vault:
 
-1. Generates a fresh vault secret.
+1. Advances the root ratchet one step, or mints a fresh root lineage when a
+   member was removed.
 2. Saves changed directory bodies and file references.
-3. Re-seals the new vault secret to every shareholder.
-4. Stores pending operations under the new secret.
+3. Carries the sealed shares forward, sealing one for each member added; after
+   a removal, re-seals the new lineage to every remaining member.
+4. Stores pending operations under the new root state.
 5. Updates the root, inline metadata, pins, operation clock, previous link, and
    height.
 6. Signs and stores the manifest.
@@ -65,7 +69,7 @@ Saving a vault:
 
 Existing file ciphertext is not re-encrypted merely because the vault is
 saved. Rewritten directory ancestors receive fresh secrets; the root uses the
-new vault secret.
+new root state.
 
 ## Source Of Truth
 

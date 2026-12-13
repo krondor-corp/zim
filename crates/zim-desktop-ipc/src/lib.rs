@@ -16,13 +16,15 @@ use serde::{Deserialize, Serialize};
 
 mod error;
 mod headers;
+mod mounts;
 
 pub use error::{CommandError, Incompatibility};
 pub use headers::AddHeaders;
+pub use mounts::{AddMount, Mount, MountRef, SetMount};
 use zim_core::fs::{AbsPath, EntryKind};
 use zim_core::linked_data::Link;
 use zim_core::vault::VaultId;
-use zim_crypto::PublicKey;
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
 use zim_did::Did;
 
 use url::Url;
@@ -48,6 +50,13 @@ pub mod cmd {
     pub const VAULT_PUBLISH: &str = "vault_publish";
     pub const VAULT_UNPUBLISH: &str = "vault_unpublish";
     pub const PEERS_LIST: &str = "peers_list";
+    pub const MOUNT_LIST: &str = "mount_list";
+    pub const MOUNT_ADD: &str = "mount_add";
+    pub const MOUNT_SET: &str = "mount_set";
+    pub const MOUNT_START: &str = "mount_start";
+    pub const MOUNT_STOP: &str = "mount_stop";
+    pub const MOUNT_REMOVE: &str = "mount_remove";
+    pub const PICK_FOLDER: &str = "pick_folder";
 }
 
 /// What `boot` learned. Safe to call again after a reload.
@@ -56,6 +65,9 @@ pub struct BootInfo {
     pub home: PathBuf,
     /// This device's identity — the same key the CLI shows.
     pub peer_id: PublicKey,
+    /// This device's X-Wing key, signed by `peer_id` — what vault
+    /// shares for it are sealed to.
+    pub kem_key: Signed<KemPublicKey>,
     pub port: u16,
     /// A hub session is already on disk.
     pub hub_linked: bool,
@@ -125,6 +137,16 @@ pub struct VaultPath {
     /// `None` = the current head. Writes ignore it.
     #[serde(default)]
     pub at: Option<u64>,
+}
+
+/// `vault_shares`' reply: who holds the vault, from its decrypted
+/// roster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holders {
+    /// Everyone who can read and write.
+    pub members: Vec<PublicKey>,
+    /// Peers that hold the vault without being members (hubs, mirrors).
+    pub sync: Vec<PublicKey>,
 }
 
 /// One row of `vault_ls`'s reply: a name and a kind, never the entry

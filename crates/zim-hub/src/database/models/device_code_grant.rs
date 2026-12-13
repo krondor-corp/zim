@@ -14,7 +14,9 @@ use chrono::{Duration, Utc};
 use rand::Rng;
 use serde::Serialize;
 
-use crate::database::types::DbUuid;
+use zim_crypto::PublicKey;
+
+use crate::database::types::{DbPublicKey, DbUuid};
 use crate::database::Database;
 
 const TTL_SECONDS: i64 = 10 * 60;
@@ -26,7 +28,7 @@ const CODE_ALPHABET: &[u8] = b"ACDEFGHJKLMNPQRSTUVWXYZ23456789";
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct DeviceCodeGrant {
     code: String,
-    pubkey: String,
+    pubkey: DbPublicKey,
     label: String,
     user_id: Option<DbUuid>,
     approved_at: Option<String>,
@@ -38,8 +40,10 @@ impl DeviceCodeGrant {
     pub fn code(&self) -> &str {
         &self.code
     }
-    pub fn pubkey_hex(&self) -> &str {
-        &self.pubkey
+    /// The key the daemon committed to at start. A row whose key does
+    /// not decode never gets this far: reading it is an error.
+    pub fn pubkey(&self) -> PublicKey {
+        self.pubkey.into()
     }
     pub fn label(&self) -> &str {
         &self.label
@@ -64,7 +68,11 @@ impl DeviceCodeGrant {
     /// Generate a fresh code (`ABCD-EFGH`). Inserts the row with
     /// the daemon's claimed pubkey and label; no user_id yet. The
     /// caller returns code+expires_at to the daemon.
-    pub async fn create(pubkey_hex: &str, label: &str, db: &Database) -> Result<Self, sqlx::Error> {
+    pub async fn create(
+        pubkey: &PublicKey,
+        label: &str,
+        db: &Database,
+    ) -> Result<Self, sqlx::Error> {
         // Loop on collision. With ~30^8 codespace this is
         // effectively never; the loop is a sanity net.
         for _ in 0..5 {
@@ -80,7 +88,7 @@ impl DeviceCodeGrant {
                 "#,
             )
             .bind(&code)
-            .bind(pubkey_hex)
+            .bind(DbPublicKey::from(*pubkey))
             .bind(label)
             .bind(&expires_at)
             .fetch_one(&**db)

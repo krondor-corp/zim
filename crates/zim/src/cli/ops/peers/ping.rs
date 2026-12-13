@@ -21,7 +21,8 @@ pub struct Ping {
 #[derive(Debug, serde::Serialize)]
 pub struct PingOutput {
     pub peer: String,
-    pub peer_id_reported: String,
+    /// The DID that was dialed.
+    pub did: String,
     pub version: String,
     pub uptime_secs: u64,
     pub rtt_ms: u64,
@@ -55,7 +56,7 @@ impl Op for Ping {
             .await?;
         Ok(PingOutput {
             peer: self.peer.clone(),
-            peer_id_reported: r.peer_id_reported,
+            did: r.peer,
             version: r.version,
             uptime_secs: r.uptime_secs,
             rtt_ms: r.rtt_ms,
@@ -70,7 +71,7 @@ impl fmt::Display for PingOutput {
             "{} {}  {}",
             ui::SUCCESS,
             ui::ident(&self.peer),
-            ui::dim(&self.peer_id_reported)
+            ui::dim(&self.did)
         )?;
         writeln!(f, "rtt      {} ms", ui::num(self.rtt_ms.to_string()))?;
         writeln!(f, "uptime   {} s", ui::num(self.uptime_secs.to_string()))?;

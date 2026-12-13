@@ -5,6 +5,10 @@ Quick-start for contributors and AI agents.
 ## Prerequisites
 
 - Rust toolchain (stable)
+- A C compiler (clang or gcc; Xcode command line tools on macOS,
+  `build-essential` on Debian/Ubuntu). The peer transport's TLS runs on
+  aws-lc-rs, which compiles AWS-LC from source. CMake is only needed on
+  targets its `cc`-based build does not cover.
 - [confit](https://confit.krondor.org) >= 0.5 (dev port map; `bin/dev` and `bin/minio` require it):
   `curl -fsSL https://raw.githubusercontent.com/krondor-corp/confit/main/install.sh | bash`
 - SQLite 3
@@ -33,7 +37,7 @@ cargo run --bin zim -- init
 # Start the daemon
 cargo run --bin zim -- daemon run
 
-# Start zim-hub (gateway/relay)
+# Start zim-hub (gateway/mirror)
 make hub
 
 # Whole dev stack in tmux: 2 daemons + hub + minio + fixtures + enroll
@@ -49,7 +53,7 @@ See [architecture](../architecture/index.md) for dependency direction and subsys
 
 ```
 crates/
-├── zim-crypto/    # Ed25519/X25519 keys, ChaCha20-Poly1305, secret sharing
+├── zim-crypto/    # Ed25519 + X-Wing keys, ChaCha20-Poly1305, sealed shares
 ├── zim-did/       # DIDs: did:key + did:web, documents, resolver trait
 ├── zim-core/      # Core: the vault data model — filesystem, content store, linked data. Iroh-free, wasm-clean
 ├── zim-api/       # Shared HTTP contract + typed client (daemon RPC + hub routes + JWT)

@@ -6,7 +6,7 @@ Always-on rendezvous server for Zim: a **ciphertext mirror + key-escrow service*
 
 zim-hub embeds a `zim` peer in-process and serves three things over HTTP:
 
-1. **Ciphertext mirror** — registered as a vault `Relay`, the hub holds every encrypted blob + log entry referenced by a vault's chain. It cannot decrypt anything.
+1. **Ciphertext mirror** — listed in a vault's sync peers, the hub holds every encrypted blob + log entry referenced by a vault's chain. It cannot decrypt anything.
 2. **DID document hosting** — serves the user's `did:web` document at `/u/{user}/.well-known/did.json`. Updates require a signature from a current controller in the previous doc; the hub does not authenticate writes by any other means.
 3. **Key escrow** — passphrase-wrapped browser identity keys, indexed by DID verification-method fragment. The hub never sees the passphrase or the unwrapped key.
 

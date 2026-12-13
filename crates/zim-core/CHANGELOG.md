@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/krondor-corp/zim/compare/zim-core-v0.3.1...zim-core-v0.4.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] the hub holds what it cannot read — tips, global prune, account index and inbox (PQ 4/6) ([#99](https://github.com/krondor-corp/zim/pull/99))
+- [**breaking**] manifest v2 — sealed shares, encrypted roster, shared validation (PQ 3/6) ([#98](https://github.com/krondor-corp/zim/pull/98))
+
+### Other
+
+- *(api)* [**breaking**] domain types for identifiers on the hub wire (PQ 6/6) ([#102](https://github.com/krondor-corp/zim/pull/102))
+
 ## [0.3.1](https://github.com/krondor-corp/zim/compare/zim-core-v0.3.0...zim-core-v0.3.1) - 2026-12-02
 
 ### Added

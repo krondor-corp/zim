@@ -4,6 +4,8 @@
 //! picked at boot, fresh homes under data/e2e/), wires peers
 //! deterministically, applies `bin/dev_/fixtures.toml` through the real CLI, then verifies
 //! cross-node sync convergence with poll-until-deadline assertions.
+//! The last stages add a real hub and a web key (see `bad_head` and
+//! `enroll_share`).
 //! Exit code is the verdict.
 //!
 //! This deliberately does NOT touch the interactive dev environment
@@ -14,7 +16,8 @@
 //!   zim-e2e [--keep] [--skip-fuse] [--deadline SECS]
 //!
 //! Env:
-//!   ZIM_BIN   path to the zim binary (default target/debug/zim)
+//!   ZIM_BIN   path to the zim binary (default target/debug/zim); the
+//!             hub binaries are looked for beside it
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -22,11 +25,16 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 
 mod apply;
+mod bad_head;
+mod enroll_share;
 mod fixtures;
 mod harness;
+mod hub;
 mod verify;
+mod web_key;
 
 use harness::Harness;
+use hub::Hub;
 
 struct Opts {
     keep: bool,
@@ -123,13 +131,16 @@ fn run() -> Result<()> {
         ));
     }
 
-    let nicks = node_nicks(&root)?;
+    // The dev peers, plus one the bad-head fixture needs and the
+    // interactive environment does not: a member who gets removed.
+    let mut nicks = node_nicks(&root)?;
+    nicks.push(bad_head::REMOVED_MEMBER.to_string());
     let fixtures = fixtures::load(&root.join("bin/dev_/fixtures.toml"))?;
 
-    println!("[1/6] boot: {} daemons on free ports", nicks.len());
+    println!("[1/8] boot: {} daemons on free ports", nicks.len());
     let mut harness = Harness::boot(&zim_bin, &nicks, &root.join("data/e2e"), opts.keep)?;
 
-    println!("[2/6] wire: address books + direct NodeAddr introduction");
+    println!("[2/8] wire: address books + direct EndpointAddr introduction");
     harness.wire_peers()?;
 
     if let Some(rounds) = opts.fork_rounds {
@@ -138,7 +149,7 @@ fn run() -> Result<()> {
 
     let fuse_ok = !opts.skip_fuse && harness.fuse_available();
     println!(
-        "[3/6] fixtures ({} entries, FUSE: {})",
+        "[3/8] fixtures ({} entries, FUSE: {})",
         fixtures.len(),
         if fuse_ok { "enabled" } else { "skipped" }
     );
@@ -151,19 +162,27 @@ fn run() -> Result<()> {
         );
     }
 
-    println!("[4/6] cross-node convergence + isolation");
+    println!("[4/8] cross-node convergence + isolation");
     verify::convergence(&harness, opts.deadline)?;
 
-    println!("[5/6] mutations: round-trip, deletion, concurrent forks");
+    println!("[5/8] mutations: round-trip, deletion, concurrent forks");
     verify::mutations(&harness, opts.deadline)?;
 
     if fuse_ok {
-        println!("[5b/6] FUSE across nodes (replica mount)");
+        println!("[5b/8] FUSE across nodes (replica mount)");
         verify::fuse_cross_node(&harness, opts.deadline)?;
     }
 
-    println!("[6/6] durability: restart survives + still syncs");
+    println!("[6/8] durability: restart survives + still syncs");
     verify::durability(&mut harness, opts.deadline)?;
+
+    let hub = Hub::boot(&zim_bin, &harness.data_root, harness.keep)?;
+
+    println!("[7/8] hub: a web key resolves and corrects a bad head");
+    bad_head::run(&mut harness, &hub, opts.deadline)?;
+
+    println!("[8/8] hub: a device enrolled late is given the browser's vaults");
+    enroll_share::run(&harness, &hub, opts.deadline)?;
 
     if opts.keep {
         println!(

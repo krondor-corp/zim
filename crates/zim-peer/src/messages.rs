@@ -3,8 +3,8 @@
 //! Three families, all serde-serializable so they can ride any
 //! transport (iroh bidirectional streams, HTTP, in-memory test bus):
 //!
-//! - **Head** — "what's your current head for this vault?" One field
-//!   each direction; the cheapest possible query.
+//! - **Head** — "what are your tips for this vault?" A member answers
+//!   with its head; a hub with every branch it holds.
 //! - **Probe** — initiator-driven bisect: "do you have any of these
 //!   `(height, link)` pairs in your log?" One round-trip handles the
 //!   common case (recent divergence ≤ 2^sample_size versions).
@@ -19,22 +19,26 @@
 use serde::{Deserialize, Serialize};
 
 use zim_core::vault::{Head, VaultId};
-use zim_crypto::PublicKey;
+use zim_crypto::{KemPublicKey, Signed};
 
 // ─── Head ───────────────────────────────────────────────────────────
 
-/// "What is your current head for vault `vault_id`?"
+/// "What are your tips for vault `vault_id`?"
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeadRequest {
     pub vault_id: VaultId,
 }
 
-/// Reply to [`HeadRequest`]. `head` is `None` if the responder doesn't
-/// know about this vault at all.
+/// Reply to [`HeadRequest`]: every tip of the responder's log, greatest
+/// (height, link) first. Empty if the responder doesn't know the vault.
+///
+/// A member's log has been validated, so it normally answers with one
+/// head. A hub cannot validate: it answers with every branch
+/// it was pushed, and the asker judges each one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeadReply {
     pub vault_id: VaultId,
-    pub head: Option<Head>,
+    pub tips: Vec<Head>,
 }
 
 // ─── Probe ──────────────────────────────────────────────────────────
@@ -105,20 +109,24 @@ impl AncestorReply {
 
 // ─── Ping ───────────────────────────────────────────────────────────
 
-/// "Are you there? Tell me about yourself." Cheap connectivity probe;
-/// the reply carries identity + version + uptime so the caller can
-/// render `peers ping <nick>` output without round-tripping anything
-/// else.
+/// "Are you there? Tell me about yourself." Cheap connectivity probe,
+/// and how a peer known only by its Ed25519 identity (a `did:key`
+/// contact) hands over the X-Wing key shares are sealed to: that key
+/// cannot be derived from the identity, so the pong carries it, signed.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PingRequest;
 
-/// Reply payload for [`PingRequest`]. `version` is whatever string
-/// the responder chose to advertise — typically `BuildInfo::version`.
+/// Reply payload for [`PingRequest`]. There is no identity field: the
+/// connection is authenticated, so the responder is whoever was dialed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PongReply {
-    /// Hex of the responder's pubkey — lets the caller sanity-check
-    /// against the address-book entry they thought they were dialing.
-    pub peer_id: String,
+    /// The responder's KEM public key signed by its identity key. The
+    /// asker verifies it against the identity it dialed — never trusts
+    /// it as-is. That signature is classical (Ed25519): forging it is
+    /// an active attack at share time, not harvest-now-decrypt-later.
+    pub kem_key: Signed<KemPublicKey>,
+    /// Whatever string the responder chose to advertise — typically
+    /// `BuildInfo::version`.
     pub version: String,
     pub uptime_secs: u64,
 }
@@ -131,16 +139,13 @@ pub struct PongReply {
 /// receiver's [`AcceptPolicy`](crate::AcceptPolicy); a known vault
 /// fast-forwards.
 ///
-/// `recipient` is the shareholder this push is *for* — equal to the
-/// dialed peer for a direct share, but a hosted client (e.g. a browser
-/// key) when the dialed peer is that client's relay. A relay needs it to
-/// know whose storage the push is destined for; a direct peer's policy
-/// ignores it (the recipient is itself).
+/// It names no recipient: a peer pushes to every sync peer and member
+/// in the vault's roster, and a peer that holds the vault for others
+/// (a hub) keeps no list of whom it holds it for.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeadAdvanced {
     pub vault_id: VaultId,
     pub head: Head,
-    pub recipient: PublicKey,
 }
 
 // ─── Ack ────────────────────────────────────────────────────────────

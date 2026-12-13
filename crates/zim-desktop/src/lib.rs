@@ -11,6 +11,7 @@
 //! - [`history`] — the version chain and shareholders (read-only)
 //! - [`publish`] — publishing a vault through the hub's gateway
 //! - [`peers`] — the daemon's contacts
+//! - [`mounts`] — the daemon's FUSE mounts, and the folder picker
 
 mod boot;
 mod compat;
@@ -19,6 +20,7 @@ mod daemon;
 mod error;
 mod history;
 mod login;
+mod mounts;
 mod peers;
 mod publish;
 mod state;
@@ -38,6 +40,7 @@ async fn boot(state: State<'_, AppState>) -> CmdResult<BootInfo> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             boot,
@@ -59,6 +62,13 @@ pub fn run() {
             publish::vault_publish,
             publish::vault_unpublish,
             peers::peers_list,
+            mounts::mount_list,
+            mounts::mount_add,
+            mounts::mount_set,
+            mounts::mount_start,
+            mounts::mount_stop,
+            mounts::mount_remove,
+            mounts::pick_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the zim desktop app");

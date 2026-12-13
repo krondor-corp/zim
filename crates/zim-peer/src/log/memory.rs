@@ -6,18 +6,17 @@ use parking_lot::Mutex;
 
 use zim_core::linked_data::Link;
 
-use zim_core::vault::{VaultId, VaultLog, VaultLogError};
+use zim_core::vault::{leaf_tips, Head, VaultId, VaultLog, VaultLogError};
 
 /// In-memory vault log for tests.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryVaultLog {
     inner: Arc<Mutex<HashMap<VaultId, Vec<Entry>>>>,
+    labels: Arc<Mutex<HashMap<VaultId, String>>>,
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 struct Entry {
-    name: String,
     current: Link,
     previous: Option<Link>,
     height: u64,
@@ -75,12 +74,26 @@ impl VaultLog for MemoryVaultLog {
         }
 
         entries.push(Entry {
-            name,
             current,
             previous,
             height,
         });
+        self.labels.lock().entry(id).or_insert(name);
         Ok(())
+    }
+
+    async fn tips(&self, id: VaultId) -> Result<Vec<Head>, VaultLogError<Self::Error>> {
+        let inner = self.inner.lock();
+        let entries: Vec<_> = inner
+            .get(&id)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|e| (Head::new(e.current.clone(), e.height), e.previous.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(leaf_tips(&entries))
     }
 
     async fn height(&self, id: VaultId) -> Result<u64, VaultLogError<Self::Error>> {
@@ -105,6 +118,26 @@ impl VaultLog for MemoryVaultLog {
         let inner = self.inner.lock();
         Ok(inner.keys().copied().collect())
     }
+
+    async fn prune(&self, id: VaultId, links: &[Link]) -> Result<(), VaultLogError<Self::Error>> {
+        if let Some(entries) = self.inner.lock().get_mut(&id) {
+            entries.retain(|e| !links.contains(&e.current));
+        }
+        Ok(())
+    }
+
+    async fn label(&self, id: VaultId) -> Result<Option<String>, VaultLogError<Self::Error>> {
+        Ok(self.labels.lock().get(&id).cloned())
+    }
+
+    async fn set_label(
+        &self,
+        id: VaultId,
+        label: String,
+    ) -> Result<(), VaultLogError<Self::Error>> {
+        self.labels.lock().insert(id, label);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -114,7 +147,6 @@ mod tests {
     }
 
     use super::*;
-    use zim_core::vault::Head;
 
     #[tokio::test]
     async fn test_memory_vault_log() {

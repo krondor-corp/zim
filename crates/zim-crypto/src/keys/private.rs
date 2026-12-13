@@ -2,6 +2,7 @@ use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
 use super::{KeyError, PublicKey, PRIVATE_KEY_SIZE};
+use crate::secret::Secret;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrivateKey(pub SigningKey);
@@ -72,6 +73,17 @@ impl PrivateKey {
         Ok(Self::from(bytes))
     }
 
+    /// A symmetric key only this holder can derive, for encrypting
+    /// something to itself: `HKDF-SHA256(seed, info = label)`. `label`
+    /// names the use and is part of the key schedule.
+    pub fn derive_secret(&self, label: &[u8]) -> Secret {
+        let mut key = [0u8; crate::secret::SECRET_SIZE];
+        hkdf::Hkdf::<sha2::Sha256>::new(None, &self.to_bytes())
+            .expand(label, &mut key)
+            .expect("32 bytes is a valid HKDF-SHA256 output length");
+        Secret::from(key)
+    }
+
     pub fn sign(&self, msg: &[u8]) -> ed25519_dalek::Signature {
         use ed25519_dalek::Signer;
         self.0.sign(msg)
@@ -81,6 +93,16 @@ impl PrivateKey {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_derived_secret_is_stable_per_label_and_differs_across_labels_and_holders() {
+        let alice = PrivateKey::generate();
+        let bob = PrivateKey::generate();
+
+        assert_eq!(alice.derive_secret(b"a"), alice.derive_secret(b"a"));
+        assert_ne!(alice.derive_secret(b"a"), alice.derive_secret(b"b"));
+        assert_ne!(alice.derive_secret(b"a"), bob.derive_secret(b"a"));
+    }
 
     #[test]
     fn test_generate_and_bytes_roundtrip() {

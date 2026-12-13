@@ -1,18 +1,22 @@
 //! `/api/v0/devices/*` — the account's enrolled keys (web + daemons).
 
+pub mod challenge;
+pub mod enroll;
 pub mod list;
 pub mod remove;
 
+pub use challenge::{EnrollChallenge, EnrollChallengeRequest};
+pub use enroll::{SelfEnrollBody, SelfEnrollRequest};
 pub use list::DevicesRequest;
 pub use list::DevicesResponse;
 pub use remove::RemoveDeviceRequest;
 
-mod wire;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use zim_crypto::PublicKey;
-use zim_did::Did;
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
+use zim_did::{Did, KeyReach};
+
+use super::wire;
 
 /// Device class. Same lowercase tags the hub stores (`web` | `daemon`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -43,30 +47,30 @@ impl std::fmt::Display for DeviceKind {
 /// server serializes it, the daemon CLI and the web SPA deserialize it.
 /// `PartialEq` so the web SPA can hold it in Yew state/props.
 ///
-/// The JSON is unchanged from the old all-`String` shape: `pubkey` is
-/// lowercase hex, `did` is `""` when absent, `created_at` is RFC 3339
-/// (`""` when absent).
+/// On the wire `pubkey` is lowercase hex and `created_at` is RFC 3339.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Device {
     #[serde(with = "wire::pubkey_hex")]
     pub pubkey: PublicKey,
-    /// `did:key:z…` for the device. Older hubs send `""` (or omit it);
-    /// that is `None`, and `None` goes back out as `""`.
-    #[serde(default, with = "wire::empty_is_none")]
-    pub did: Option<Did>,
+    /// The device's X-Wing public key, signed by `pubkey`. The hub
+    /// checked the signature at enrollment; a consumer that seals to it
+    /// verifies again (`kem_key.verify(&pubkey)`) rather than trust the
+    /// hub's word.
+    pub kem_key: Signed<KemPublicKey>,
     pub label: Option<String>,
     pub kind: DeviceKind,
-    #[serde(default, with = "wire::timestamp")]
-    pub created_at: Option<DateTime<Utc>>,
+    /// Where a push for this key is delivered: dialed, or handed to
+    /// the hub that holds it. The same reach the account's DID
+    /// document gives the key.
+    pub reach: KeyReach,
+    #[serde(with = "wire::timestamp")]
+    pub created_at: DateTime<Utc>,
 }
 
 impl Device {
-    /// The device's DID — the hub's `did` when sent, else derived from
-    /// the key (they are the same `did:key`).
+    /// The device's DID: always the `did:key` of its key.
     pub fn did(&self) -> Did {
-        self.did
-            .clone()
-            .unwrap_or_else(|| Did::from_key(&self.pubkey))
+        Did::from_key(&self.pubkey)
     }
 
     /// Stable address-book nick: its label if set, else

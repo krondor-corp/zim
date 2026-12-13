@@ -37,7 +37,7 @@
         </div>
         <div class="feature">
           <h3>Share</h3>
-          <p>Vault secrets are split into per-device shares using X25519 secret sharing. Add or revoke a device by adding or removing a share &mdash; no key rotation required.</p>
+          <p>Vault secrets are sealed to each device with a hybrid post-quantum scheme (X25519 combined with ML-KEM). Add a device by adding a share; revoke one and the vault&rsquo;s keys are replaced for everyone who remains.</p>
         </div>
         <div class="feature">
           <h3>Sync</h3>

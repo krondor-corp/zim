@@ -1,10 +1,11 @@
 //! What a successful login leaves behind in `$ZIM_HOME`: the session
-//! marker, and (optionally) the hub as a contact in the peer book.
+//! marker, and (optionally) the hub's key in the peer book.
 
 use std::path::{Path, PathBuf};
 
-use zim_api::hub::DidDocRequest;
+use zim_api::hub::{DidDocRequest, HttpDidResolver};
 use zim_api::Client;
+use zim_did::{Did, DidMethod};
 
 use super::LoginError;
 use crate::context::{paths, HubSession};
@@ -34,9 +35,9 @@ pub(super) async fn write_session(
     Ok(path)
 }
 
-/// Upsert the hub into the local peer book under `nick` as an
-/// *untrusted* contact (a relay endpoint, never auto-shared into
-/// vaults), and return the hub's DID.
+/// Write the hub's key into the local peer book under `nick`,
+/// *untrusted* (never auto-shared into vaults), and return the hub's
+/// DID.
 ///
 /// The DID is read off the hub's own `/.well-known/did.json` rather than
 /// derived from the URL the user typed: `--hub http://localhost:8080`
@@ -44,22 +45,28 @@ pub(super) async fn write_session(
 /// `did:web:localhost%3A8080`, which then fails to resolve because the
 /// document self-identifies differently. The hub is the authority on its
 /// own DID.
+///
+/// The key is stored as resolved from that DID, dialed directly, so
+/// the daemon recognises the hub's pushes from its own book, without
+/// asking the hub who it is each time.
 pub(super) async fn add_hub_to_peer_book(
     client: &Client,
     home: &Path,
     nick: &str,
-) -> Result<String, LoginError> {
+) -> Result<Did, LoginError> {
     let did = fetch_hub_did(client).await?;
-    let identity = zim_did::Did::parse(&did).map_err(|e| LoginError::PeerBook(e.to_string()))?;
+    let hub =
+        zim_did::WebDid::try_from(did.clone()).map_err(|e| LoginError::PeerBook(e.to_string()))?;
     let store = zim_peer::SqlitePeerStore::open(&paths::log_file(home))
         .map_err(|e| LoginError::PeerBook(e.to_string()))?;
-    zim_peer::PeerStore::upsert(&store, nick, identity, false, Some("zim hub".to_string()))
+    let resolver = HttpDidResolver::new().with_allow_http(true);
+    zim_peer::refresh_account(&store, &resolver, &hub, nick, false)
         .await
         .map_err(|e| LoginError::PeerBook(e.to_string()))?;
     Ok(did)
 }
 
-async fn fetch_hub_did(client: &Client) -> Result<String, LoginError> {
+async fn fetch_hub_did(client: &Client) -> Result<Did, LoginError> {
     let path = "/.well-known/did.json";
     let url = client.base().join(path).expect("static path");
     let doc = client
@@ -68,7 +75,7 @@ async fn fetch_hub_did(client: &Client) -> Result<String, LoginError> {
         })
         .await
         .map_err(|e| LoginError::Hub(format!("fetch {url}: {e}")))?;
-    if !doc.id.starts_with("did:web:") {
+    if doc.id.method() != DidMethod::Web {
         return Err(LoginError::BadHubUrl(format!(
             "hub DID document `id` is not did:web: {}",
             doc.id

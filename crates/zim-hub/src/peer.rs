@@ -1,6 +1,6 @@
 //! The hub's embedded peer — its own definition, not the daemon's.
 //!
-//! The hub is a relay: it mirrors ciphertext + the vault log for its
+//! The hub is not a vault member: it mirrors ciphertext + the vault log for its
 //! tenants and speaks the same iroh sync protocol daemons do, but it
 //! holds no shares and mounts nothing. So its peer is exactly:
 //! identity key + sqlite log + the caller's blob store (S3/minio or
@@ -42,7 +42,7 @@ async fn load_or_create_identity(data_dir: &Path) -> Result<PrivateKey, PeerBoot
     }
 }
 
-/// Boot the relay peer rooted at `data_dir`.
+/// Boot the hub's peer rooted at `data_dir`.
 pub async fn boot(
     data_dir: &Path,
     blobs: BlobsProvider,

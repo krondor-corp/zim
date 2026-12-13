@@ -3,7 +3,7 @@
 //! Per-daemon. Not shared in any vault manifest. Backs the
 //! `zim peers <subcommand>` CLI and the resolver hook every place a
 //! pubkey can be substituted for a nickname (`share`, `unshare`,
-//! `relay`, `unrelay`, `sync`).
+//! `sync`).
 
 use axum::routing::post;
 use axum::Router;

@@ -1,7 +1,7 @@
 //! Desktop settings: this node instead of a hub account. Same shell as
 //! the hub app's settings page — grouped nav, one
 //! centred column — over what the local daemon reports: its identity and
-//! versions, whether it's linked to a hub, and its peers.
+//! versions, whether it's linked to a hub, its peers and its mounts.
 
 use yew::platform::spawn_local;
 use yew::prelude::*;
@@ -15,11 +15,13 @@ use zim_web::routes::Route;
 
 use crate::node::{boot_info, peers};
 use crate::pages::connect::offer_hub_again;
+use crate::pages::mounts::Mounts;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Node,
     Peers,
+    Mounts,
 }
 
 #[function_component(NodeSettings)]
@@ -44,6 +46,7 @@ pub fn node_settings() -> Html {
     let content = match *tab {
         Tab::Node => html! { <Node /> },
         Tab::Peers => html! { <Peers /> },
+        Tab::Mounts => html! { <Mounts /> },
     };
     html! {
         <div class="settings-shell">
@@ -55,6 +58,7 @@ pub fn node_settings() -> Html {
                 <div class="settings-group">{ "This device" }</div>
                 { link(Tab::Node, "\u{1F5A5}\u{FE0F}", "Node") }
                 { link(Tab::Peers, "\u{1F465}", "Peers") }
+                { link(Tab::Mounts, "\u{1F4C1}", "Mounts") }
             </aside>
             <main class="settings-main">
                 <div class="settings-main__inner">{ content }</div>

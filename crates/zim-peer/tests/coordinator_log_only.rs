@@ -61,9 +61,7 @@ async fn make_coordinator_with(
     let blobs = BlobsProvider::memory().await.unwrap();
     let log = MemoryVaultLog::new();
     let secret = zim_crypto::PrivateKey::generate();
-    let iroh_secret = zim_peer::iroh::to_iroh_secret_key(&secret);
-    let endpoint = zim_peer::iroh::Endpoint::builder()
-        .secret_key(iroh_secret)
+    let endpoint = zim_peer::iroh::endpoint_builder(&secret)
         .bind()
         .await
         .unwrap();
@@ -84,7 +82,7 @@ async fn head_request_returns_none_for_unknown_vault() {
             },
         )
         .await;
-    assert!(reply.head.is_none());
+    assert!(reply.tips.is_empty());
 }
 
 #[tokio::test]
@@ -99,7 +97,7 @@ async fn head_request_returns_head_when_vault_known() {
             HeadRequest { vault_id: id },
         )
         .await;
-    let head = reply.head.expect("expected a head");
+    let head = reply.tips.into_iter().next().expect("expected a head");
     assert_eq!(head.height, 3);
     assert_eq!(head.link, link(3));
 }
@@ -216,7 +214,6 @@ async fn announce_head_effect_dispatches_via_peer_sender() {
             peer_id,
             vault_id,
             head: Box::new(Head::new(link(42), 42)),
-            recipient: peer_id,
         })
         .await
         .unwrap();
@@ -243,7 +240,6 @@ async fn head_advanced_rejected_by_policy_is_dropped() {
             HeadAdvanced {
                 vault_id,
                 head: Head::new(link(7), 0),
-                recipient: stranger,
             },
         )
         .await;
@@ -268,7 +264,6 @@ async fn head_advanced_accepted_by_policy_attempts_bootstrap() {
             HeadAdvanced {
                 vault_id: fresh_id,
                 head: Head::new(link(7), 0),
-                recipient: friend,
             },
         )
         .await;

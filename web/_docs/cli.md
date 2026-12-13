@@ -23,6 +23,7 @@ A vault is an encrypted, versioned folder. Commands are verb-first —
 
 ```bash
 zim vault create notes                    # create a vault (shared with your devices if paired with a hub)
+zim vault rename notes journal            # change your own name for a vault (names aren't shared)
 zim vault create diary --private          # create a vault on this device only
 zim vault list                            # list vaults this device holds
 zim vault head notes                      # current version + height
@@ -40,18 +41,19 @@ zim vault rm notes /draft.md              # remove a path
 ## Sharing
 
 Grant another device or account access to a vault by adding its
-identity as a shareholder. A peer can be a `did:key`, a `did:web`
-account (to share into someone's hub), or a nickname from your address
-book.
+identity as a shareholder. A peer can be a `did:web` account (to share
+into someone's hub) or the nickname of a peer you have paired with
+(`zim peers add`). A device's bare `did:key` is not enough: pair with
+it first.
 
 ```bash
-zim vault shares add notes <did-or-nickname>    # grant access
+zim vault shares add notes <account-or-nickname> # grant access
 zim vault shares list notes                     # who can decrypt this vault
 zim vault shares rm notes <did-or-nickname>     # revoke access
 ```
 
 Once shared, the vault syncs to the recipient automatically over the
-peer-to-peer transport (relayed through a hub when one of you is
+peer-to-peer transport (by way of a hub when one of you is
 offline). To pull from a specific peer on demand:
 
 ```bash
@@ -68,14 +70,30 @@ zim vault unpublish notes
 ## Peers
 
 Your local address book maps nicknames to public keys, so you can use
-names instead of raw keys in `shares` and `sync`.
+names instead of raw keys in `shares` and `sync`. Adding a peer is also
+pairing: it fetches the key a vault shared with that peer is encrypted
+to, so add a peer while it is online before sharing with it.
 
 ```bash
-zim peers add alice <pubkey>    # remember a peer under a nickname
+zim peers add alice <pubkey>    # pair with a peer under a nickname
 zim peers list                  # everyone this device knows
 zim peers ping alice            # round-trip: identity, version, RTT
-zim peers rm alice              # forget a nickname
+zim peers rm alice              # forget a peer and every key it has
 ```
+
+Adding a device asks it for its encryption key, so it has to be online
+at that moment. If it isn't, pass the key it reports along with it:
+`zim peers add alice <pubkey> --kem-key <key>`.
+
+Adding an account (`zim peers add bob did:web:hub.example.com:u:<account>`)
+saves its devices, so you can share with it later even when its hub is
+unreachable. Run it again to pick up devices the account has added since.
+The key an account uses in the browser never changes: if a hub ever presents
+a different one, zim refuses it and saves nothing. Only remove the account
+and add it again if you are sure it really was rebuilt.
+
+`zim peers list` shows one row per key: its nickname, how it is reached
+(directly, or through a hub), and the account it belongs to, if any.
 
 ## Hub
 

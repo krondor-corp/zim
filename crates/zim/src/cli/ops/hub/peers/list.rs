@@ -1,7 +1,7 @@
 //! `zim hub peers ls` — show the hub's device roster, marking which
 //! devices are already in the local address book.
 //!
-//! Read-only counterpart to `sync`: it never writes the contacts table,
+//! Read-only counterpart to `sync`: it never writes the peer book,
 //! just reports the roster (from `zim_api::hub`) and whether you'd pick
 //! each device up.
 
@@ -11,6 +11,7 @@ use std::fmt;
 use async_trait::async_trait;
 use clap::Args;
 use zim_api::hub::DeviceKind;
+use zim_crypto::PublicKey;
 use zim_did::Did;
 use zim_peer::{PeerStore, SqlitePeerStore};
 
@@ -28,7 +29,7 @@ pub struct ListedDevice {
     pub kind: DeviceKind,
     pub did: Did,
     pub pubkey: String,
-    /// Already present in the local address book (matched by DID).
+    /// Already present in the local peer book (matched by key).
     pub in_book: bool,
     /// This daemon itself.
     pub is_self: bool,
@@ -48,7 +49,7 @@ pub enum ListError {
     Api(#[from] zim_api::ApiError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("contacts: {0}")]
+    #[error("peer book: {0}")]
     Contacts(String),
 }
 
@@ -65,17 +66,17 @@ impl Op for List {
     async fn run(&self, _ctx: ()) -> Result<ListOutput, ListError> {
         let client = load_hub_client()?;
         let self_pk = client.self_pubkey();
-        let devices = client.devices().await?;
+        let devices = client.roster().await?.devices;
 
         let home = paths::home_dir(None)?;
         let store = SqlitePeerStore::open(&paths::log_file(&home))
             .map_err(|e| ListError::Contacts(e.to_string()))?;
-        let known: BTreeSet<String> = store
+        let known: BTreeSet<PublicKey> = store
             .list()
             .await
             .map_err(|e| ListError::Contacts(e.to_string()))?
             .into_iter()
-            .map(|e| e.identity.to_string())
+            .map(|e| e.sign_id)
             .collect();
 
         let listed = devices
@@ -85,7 +86,7 @@ impl Op for List {
                 ListedDevice {
                     label: d.label.clone(),
                     kind: d.kind,
-                    in_book: known.contains(&did.to_string()),
+                    in_book: known.contains(&d.pubkey),
                     is_self: d.pubkey == self_pk,
                     did,
                     pubkey: d.pubkey.to_hex(),

@@ -8,7 +8,8 @@ use zim_core::vault::VaultId;
 use zim_web::routes::Route;
 
 use super::progress::{Progress, Status};
-use crate::api::{Device, VaultItem};
+use crate::api::Device;
+use zim_api::hub::VaultItem;
 
 /// The device as the approval page showed it, so the user can match it.
 pub(super) fn device_card(d: &Device) -> Html {

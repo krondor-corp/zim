@@ -32,7 +32,7 @@ use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 
 use crate::blobs::BlobsProvider;
-use crate::iroh::{self, Endpoint, NodeAddr, Router, BLOBS_ALPN};
+use crate::iroh::{self, Endpoint, EndpointAddr, MemoryLookup, Router, BLOBS_ALPN};
 use crate::runtime::Service;
 use zim_crypto::{PrivateKey, PublicKey};
 
@@ -84,6 +84,9 @@ pub struct Peer<L: VaultLog>(Arc<PeerInner<L>>);
 struct PeerInner<L: VaultLog> {
     secret: PrivateKey,
     endpoint: Endpoint,
+    /// Addresses handed to [`Peer::introduce`], consulted by the
+    /// endpoint as an address lookup when dialing.
+    introduced: MemoryLookup,
     coord: Arc<SyncCoordinator<L>>,
     /// Take-once slots (`Option::take()` = "move out exactly once",
     /// making teardown idempotent; the `Mutex` covers racing clones —
@@ -133,31 +136,16 @@ where
         &self.0.coord
     }
 
-    /// Notify every shareholder of `vault` (other than ourselves) that
-    /// we just advanced to `head`. The sole sync push: each recipient
-    /// turns it into a `PullFromPeer` — bootstrapping the vault if it's
-    /// new (and we're in their address book) or fast-forwarding if not.
+    /// Notify every member and sync peer in `vault`'s roster (other
+    /// than ourselves) that we just advanced to `head`. The sole sync
+    /// push: each receiver turns it into a `PullFromPeer` —
+    /// bootstrapping the vault if it's new (and we're in their address
+    /// book) or fast-forwarding if not.
     /// Fire-and-forget; failures are logged, never bubbled. Write
     /// handlers should call this after `vault.save()`.
     pub async fn announce_head(&self, vault: &Vault<L>, head: Head) {
         let self_pk = self.0.secret.public();
-        let manifest = vault.manifest();
-
-        // One message per shareholder: dial the `via` host for a hosted
-        // client (pre-resolved at share time, so no network lookup here),
-        // else the client itself — and carry `recipient = client` so a
-        // relay knows whose push this is. We do *not* dedupe by dial
-        // target: two clients behind the same hub are two recipients, so
-        // the hub must hear about each. Drop our own share.
-        for (client, share) in manifest.shares().iter() {
-            // `reach()` = where we dial for this share (the `via` host, else
-            // the client); `client` = who it's for (the recipient).
-            let Some(target) = share.reach() else {
-                continue;
-            };
-            if target == self_pk {
-                continue;
-            }
+        for target in vault.roster().peers(&self_pk) {
             if let Err(e) = self
                 .0
                 .coord
@@ -165,7 +153,6 @@ where
                     peer_id: target,
                     vault_id: vault.id(),
                     head: Box::new(head.clone()),
-                    recipient: *client,
                 })
                 .await
             {
@@ -230,16 +217,13 @@ where
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             match self.0.coord.open_vault(id).await {
-                Ok(vault) => {
-                    let name = vault.manifest().name().to_string();
-                    out.push(VaultListing {
-                        id,
-                        name: Some(name),
-                        error: None,
-                    });
-                }
+                Ok(vault) => out.push(VaultListing {
+                    id,
+                    name: Some(vault.label().to_string()),
+                    error: None,
+                }),
                 Err(e) => {
-                    // Expected for a relay/hub: it mirrors ciphertext but holds
+                    // Expected for a hub: it mirrors ciphertext but holds
                     // no share, so it can't open vaults it stores. The failure
                     // is returned in `error` for callers that surface it; at
                     // default level it's just noise (one line per vault, per
@@ -257,19 +241,17 @@ where
         Ok(out)
     }
 
-    /// Current [`NodeAddr`] for this peer. Use with [`Peer::introduce`]
+    /// Current [`EndpointAddr`] for this peer. Use with [`Peer::introduce`]
     /// on the other side when peers should know about each other
     /// without going through pkarr/relay discovery.
-    pub fn node_addr(&self) -> NodeAddr {
-        self.0.endpoint.node_addr()
+    pub fn node_addr(&self) -> EndpointAddr {
+        self.0.endpoint.addr()
     }
 
-    /// Inject another peer's `NodeAddr` so we can dial them without
+    /// Inject another peer's `EndpointAddr` so we can dial them without
     /// DHT/relay discovery. Tests + local-dev path.
-    pub fn introduce(&self, addr: NodeAddr) -> anyhow::Result<()> {
-        self.0
-            .endpoint
-            .add_node_addr_with_source(addr, "peer_introduce")?;
+    pub fn introduce(&self, addr: EndpointAddr) -> anyhow::Result<()> {
+        self.0.introduced.add_endpoint_info(addr);
         Ok(())
     }
 
@@ -328,8 +310,7 @@ impl iroh::ProtocolHandler for GatedBlobs {
         let inner = self.inner.clone();
         let accept = self.accept.clone();
         async move {
-            let remote = conn.remote_node_id().map_err(iroh::AcceptError::from)?;
-            let sender = iroh::from_iroh_public_key(&remote);
+            let sender = iroh::from_iroh_public_key(&conn.remote_id());
             if !accept.accept_blob(&sender).await {
                 tracing::info!(
                     sender = %sender.to_hex(),
@@ -393,7 +374,7 @@ where
 
 // ─── Builder ──────────────────────────────────────────────────────
 
-/// Discovery policy. Off by default (peers exchange `NodeAddr`s via
+/// Discovery policy. Off by default (peers exchange `EndpointAddr`s via
 /// [`Peer::introduce`]); flip to pkarr DHT for production deployments.
 #[derive(Debug, Clone, Default)]
 pub enum Discovery {
@@ -503,13 +484,17 @@ where
             .ok_or_else(|| anyhow::anyhow!("PeerBuilder: missing blobs"))?;
         let effect_queue_size = self.effect_queue_size.unwrap_or(64);
 
-        // Bind endpoint with the configured discovery policy.
-        let iroh_secret = iroh::to_iroh_secret_key(&secret);
-        let mut endpoint_builder = Endpoint::builder().secret_key(iroh_secret);
+        // Bind endpoint with the configured discovery policy. The
+        // in-memory lookup is always present: it is where
+        // `Peer::introduce` records addresses.
+        let introduced = MemoryLookup::with_provenance("peer_introduce");
+        let mut endpoint_builder =
+            iroh::endpoint_builder(&secret).address_lookup(introduced.clone());
         match self.discovery {
             Discovery::Off => {}
             Discovery::Pkarr => {
-                endpoint_builder = endpoint_builder.add_discovery(iroh::DhtDiscovery::builder());
+                endpoint_builder =
+                    endpoint_builder.address_lookup(iroh::DhtAddressLookup::builder());
             }
         }
         let endpoint = endpoint_builder.bind().await?;
@@ -582,6 +567,7 @@ where
         Ok(Peer(Arc::new(PeerInner {
             secret,
             endpoint,
+            introduced,
             coord,
             router: Mutex::new(Some(router)),
             tasks: Mutex::new(Some(tasks)),

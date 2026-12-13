@@ -26,6 +26,11 @@ use crate::Secret;
 /// Changing this string changes every derived key — it is part of the
 /// on-disk format.
 const CONTENT_KEY_DOMAIN: &str = "zim/entry-content/v1";
+/// Domain separation for the key that encrypts a manifest's roster,
+/// derived from the vault ROOT ratchet at that manifest's height.
+/// Distinct from [`CONTENT_KEY_DOMAIN`] so the roster key and the root
+/// directory's content key are unrelated. Part of the on-disk format.
+const ROSTER_KEY_DOMAIN: &str = "zim/roster/v1";
 /// Domain separation for the identity derived from a ratchet seed.
 const ENTRY_ID_DOMAIN: &str = "zim/entry-id/v1";
 
@@ -127,6 +132,17 @@ impl EntryRatchet {
         let hash = self.inner.derive_key(CONTENT_KEY_DOMAIN).finalize();
         Secret::from_slice(hash.as_bytes()).expect("blake3 output is exactly SECRET_SIZE bytes")
     }
+
+    /// The [`Secret`] that encrypts the manifest roster (members, sync
+    /// peers, author, signature) at THIS revision — call it on the vault
+    /// root ratchet advanced to the manifest's height. Every current
+    /// shareholder can derive it; nobody holding only the manifest can.
+    /// A member who joined at height `n` cannot derive the roster key
+    /// for any height below `n`.
+    pub fn roster_key(&self) -> Secret {
+        let hash = self.inner.derive_key(ROSTER_KEY_DOMAIN).finalize();
+        Secret::from_slice(hash.as_bytes()).expect("blake3 output is exactly SECRET_SIZE bytes")
+    }
 }
 
 impl std::fmt::Debug for EntryRatchet {
@@ -175,6 +191,37 @@ mod tests {
             bob.key(),
             "Bob derives Alice's exact content key"
         );
+    }
+
+    #[test]
+    fn members_read_the_roster_at_their_height_and_outsiders_cannot() {
+        // Alice writes the manifest at height 2 and encrypts its roster
+        // under the key the root ratchet derives there.
+        let root = EntryRatchet::seed();
+        let at_2 = root.advanced_by(2);
+        let roster = b"members: alice, bob; sync: hub";
+        let sealed = at_2.roster_key().encrypt(roster).unwrap();
+
+        // Bob holds the root state from height 0: he catches up and reads.
+        let bob = root.clone();
+        assert_eq!(
+            bob.advanced_by(2).roster_key().decrypt(&sealed).unwrap(),
+            roster
+        );
+
+        // The roster key is NOT the root directory's content key, and it
+        // changes at every height.
+        assert_ne!(at_2.roster_key(), at_2.key());
+        assert_ne!(at_2.roster_key(), at_2.advanced().roster_key());
+        assert!(at_2.key().decrypt(&sealed).is_err());
+
+        // Carol joined at height 3: she cannot read the height-2 roster.
+        let carol = root.advanced_by(3);
+        assert!(carol.roster_key().decrypt(&sealed).is_err());
+
+        // Mallory holds only the manifest text: an unrelated ratchet.
+        let mallory = EntryRatchet::seed().advanced_by(2);
+        assert!(mallory.roster_key().decrypt(&sealed).is_err());
     }
 
     #[test]

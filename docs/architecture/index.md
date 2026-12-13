@@ -38,7 +38,7 @@ zim-did  -> zim-crypto
   browser. Its own routes ahead of `zim-web`'s are `/admin` and
   `/devices/share?device=<key>`, the wizard that shares existing vaults with
   a newly enrolled device ([sharing](vaults/sharing.md#sharing-with-a-newly-enrolled-device-browser));
-  a sign-in notice offers that wizard while any device is missing vaults.
+  a sign-in notice offers that wizard while any daemon is missing vaults.
   Account-level features like these live in the hub app, not behind the
   `Backend` seam, so the desktop app carries no stub for them.
 - `zim-desktop-ipc` is the contract between the desktop shell and its web app (typed arguments, results and one error enum), compiled by both ends. It is its own crate because `zim-api` is only the network (HTTP) contract.
@@ -54,6 +54,7 @@ zim-did  -> zim-crypto
 | Module | Purpose |
 |---|---|
 | [Vaults](vaults/index.md) | Data model, encrypted storage, history, sharing, and synchronization |
+| [Identity](identity/index.md) | DID resolution: the per-key peer book, lookup, account writes, and delivery by reach |
 
 Add architecture by subsystem, not by crate. Crate boundaries matter only
 where they enforce a dependency or runtime boundary.

@@ -43,7 +43,10 @@ curl http://localhost:5001/_status/readyz
 Response: `{"status": "ok"}` or `{"status": "error", "message": "..."}`
 
 ### GET /_status/identity
-Returns the node's peer identity.
+Returns the node's public keys: its Ed25519 identity (hex) and its X-Wing key
+agreement key signed by that identity (`Signed<KemPublicKey>` text form, unpadded
+base64url). The second is what `zim peers add --kem-key` and the hub's
+enrollment accept.
 
 ```bash
 curl http://localhost:5001/_status/identity
@@ -52,7 +55,8 @@ curl http://localhost:5001/_status/identity
 Response:
 ```json
 {
-  "node_id": "2gx...abc"
+  "node_id": "2gx...abc",
+  "kem_key": "mHk...xyz"
 }
 ```
 
@@ -390,7 +394,24 @@ Per-vault routes live under `/api/v0/vaults/:vault_id/`, all `POST` with a JSON 
 
 Both fields optional (`from` defaults to the head; `limit` to 20, capped at 100).
 Returns newest first: `{"entries": [{"height": 12, "link": "...", "author": "<hex key>"}]}`.
-`author` is null if the manifest blob isn't held locally.
+`author` is null if the manifest blob isn't held locally or this daemon
+cannot open it (the author is inside the encrypted roster).
+
+### POST /api/v0/vaults/:vault_id/shares - Members And Sync Peers
+
+Returns `{"you": "<did:key>", "shares": [{"peer": "<did>", "key": "<hex>"}], "sync": ["<did:key>"]}`.
+`shares` are the vault's members; `sync` are peers that hold the vault
+without being able to read it (hubs, mirrors). Read from the decrypted
+roster.
+
+### POST /api/v0/vaults/:vault_id/rename - Rename Locally
+
+```json
+{ "name": "notes" }
+```
+
+Sets this daemon's label for the vault. The name is not part of the vault
+and does not sync.
 
 ### POST /api/v0/vaults/:vault_id/ls and /cat - Read at a Version
 
@@ -400,19 +421,10 @@ An unknown height returns 404.
 ## Hub Gateway
 
 The hub serves *published* vaults, decrypted, to anyone with the link.
-Publishing hands the hub a read grant: a `Share` sealed to the hub's key
-that stays off the manifest (`Vault::detached_share`), so the hub reads
-every later version without joining the share set or gaining authority to
-author one. See [Vault Sharing](../architecture/vaults/sharing.md#publishing-through-the-hub).
-
-### GET /api/v0/vaults - The Account's Vaults
-
-Authenticated (`RequireOnboardedUser`). `{ "vaults": [{ "vault_id", "name",
-"devices": [<key hex>…] }] }` (`zim_api::hub::VaultsRequest`): every mirrored
-vault one of the caller's keys holds. `devices` is the caller's own keys among
-the head manifest's shareholders, never another account's; the web app diffs
-it against `GET /api/v0/devices` to offer a new device the vaults it lacks.
-Omitted when empty (older hubs never send it).
+Publishing hands the hub a read grant: a `SealedShare` sealed with X-Wing to
+the hub's key agreement key that stays off the manifest
+(`Vault::detached_share`), so the hub reads every later version without
+joining the roster or gaining authority to author one. See [Vault Sharing](../architecture/vaults/sharing.md#publishing-through-the-hub).
 
 ### GET /api/v0/vaults/:vault_id/mirror - Publication Status
 
@@ -422,12 +434,13 @@ build: `<hub>/gw/<vault_id>/`.
 
 ### PUT /api/v0/vaults/:vault_id/mirror - Publish
 
-Authenticated (`RequireUser`). Body: `{ "share": <Share sealed to the hub's key> }`
+Authenticated (`RequireUser`). Body: `{ "share": "<SealedShare, base64url>" }`
 (`zim_api::hub::PublishRequest`). Replies `204`. Publishing again
 replaces the caller's grant.
 
-- `400` — the share isn't sealed to this hub's key.
-- `404` — the hub holds the vault and the caller owns no shareholder key on it.
+- `400` — the hub holds the vault and the share does not open its head for
+  this hub, or none of the caller's enrolled keys is a member in the head's
+  roster.
 
 The hub then pulls the vault from the caller's enrolled daemons, accepts
 pushes for it from the caller's devices, and keeps it current through its
@@ -436,6 +449,27 @@ periodic sweep.
 ### DELETE /api/v0/vaults/:vault_id/mirror - Unpublish
 
 Authenticated. Drops the caller's grant. `204`, or `404` when there was none.
+
+### Hub Vault And Account Routes
+
+All authenticated (`RequireUser`: session cookie or a JWT signed by an
+enrolled key). Request and reply types are in `zim_api::hub::vault` and
+`zim_api::hub::account`; the client over them is `zim_api::hub::web_key`.
+Behaviour is specified in
+[The Hub](../architecture/vaults/hub.md).
+
+| Route | Purpose |
+|---|---|
+| `GET /api/v0/blob/:hash`, `PUT /api/v0/blob` | Ciphertext by hash |
+| `GET /api/v0/vaults/:vault_id/heads` | `{ "tips": [{ "link", "height" }] }`: every tip the hub holds. `404` when it holds nothing |
+| `POST /api/v0/vaults/:vault_id/head` | `{ "manifest_hash" }`: store an uploaded manifest as a new branch tip. Plaintext chain check only |
+| `POST /api/v0/vaults/:vault_id/prune` | `{ "links": [...] }` (at most 1024): remove these entries from the vault's log, for everyone. The hub cannot check the claim; blobs are kept |
+| `GET /api/v0/index`, `PUT /api/v0/index` | The caller's encrypted account index: `{ "version", "blob" }`; a `PUT` sends `{ "replaces", "blob" }` and gets `409` when `replaces` is stale. 1 MiB cap |
+| `POST /api/v0/inbox/:pubkey` | `{ "blob" }`: drop a sealed invite for the account whose web key is `:pubkey`. `404` unless that key is an enrolled web key; `429` at 256 pending. 4 KiB cap |
+| `GET /api/v0/inbox`, `DELETE /api/v0/inbox/:id` | List and dismiss the caller's invites |
+
+`GET /api/v0/vaults/:vault_id/head` and `GET /api/v0/vaults/:vault_id/log` no
+longer exist: the hub cannot name a head or a version.
 
 ### GET /gw/:vault_id/*path - Read a Published Vault
 
@@ -449,17 +483,20 @@ curl http://localhost:8080/gw/<vault_id>/
 curl http://localhost:8080/gw/<vault_id>/notes/today.md
 ```
 
-A grant counts while its user owns a shareholder key on the head manifest.
-Revoking any share re-seeds the root lineage, after which older grants no
-longer open the head and the vault reads as unpublished (`404`) until it is
-published again.
+The gateway resolves the head to serve among the hub's tips with the member
+validation rules, reading through the grant. A grant counts while one of its
+user's enrolled keys is a member in that head's decrypted roster. Removing any
+member re-seeds the root lineage, after which older grants no longer open the
+head and the vault reads as unpublished (`404`) until it is published again.
+Any other tip the grant cannot validate has the same effect until a member's
+web key prunes it.
 
 Every response carries `Content-Security-Policy: sandbox allow-scripts
 allow-forms allow-popups allow-downloads` and `X-Content-Type-Options:
 nosniff`: published pages run in an opaque origin with no access to the
 hub's session cookie, API, or stored browser keys.
 
-### POST /api/v0/buckets/:bucket_id/append (Relay)
+### POST /api/v0/buckets/:bucket_id/append (Hub)
 
 Accepts a pre-signed manifest update from a browser session. Used by the WASM client after the user signs a change with their web-key.
 

@@ -1,6 +1,8 @@
 //! The hub's [`Backend`]: vaults through the SDK (`WasmFs` /
 //! `WasmVersion`), with all blob crypto inside it, and the account's
-//! vault list and devices through the hub's JSON API.
+//! devices through the hub's JSON API. The vault list is the account's
+//! encrypted index (the hub cannot tell whose a vault is, so it serves
+//! none it can read).
 //!
 //! An open [`WasmFs`] needs `&mut` to refresh and save, so [`HubVault`]
 //! keeps it in a `RefCell`. Calls wait out an in-flight borrow
@@ -16,6 +18,7 @@ use zim_api::hub::{Device, Me, VaultItem};
 use zim_api::Url;
 use zim_core::fs::EntryKind;
 use zim_core::vault::{VaultId, VaultInfo, VersionSummary};
+use zim_wasm::device_share::Held;
 use zim_wasm::{WasmFs, WasmVersion, BLOB_PENDING};
 use zim_web::backend::{Backend, OpenVault, ReadError, Version};
 use zim_web::util::{jserr, sleep};
@@ -27,7 +30,7 @@ use crate::util::origin;
 pub struct HubBackend {
     /// New vaults are shared with all of this user's devices.
     user_id: String,
-    /// The account `did:web` the web key is (empty from an older hub).
+    /// The account `did:web` the web key is.
     did: String,
 }
 
@@ -35,7 +38,7 @@ impl HubBackend {
     pub fn new(me: &Me) -> Self {
         Self {
             user_id: me.user_id.clone(),
-            did: me.did.clone(),
+            did: me.did.to_string(),
         }
     }
 }
@@ -43,7 +46,13 @@ impl HubBackend {
 #[async_trait(?Send)]
 impl Backend for HubBackend {
     async fn vaults(&self) -> Result<Vec<VaultItem>, String> {
-        api::fetch_vaults().await
+        let known = WasmFs::known(&origin())
+            .await
+            .map_err(|e| jserr(e.into()))?;
+        Ok(known
+            .into_iter()
+            .map(|(vault_id, name)| VaultItem { vault_id, name })
+            .collect())
     }
 
     async fn create_vault(&self, name: String) -> Result<VaultId, String> {
@@ -58,7 +67,7 @@ impl Backend for HubBackend {
     }
 
     async fn own_did(&self) -> Option<String> {
-        (!self.did.is_empty()).then(|| self.did.clone())
+        Some(self.did.clone())
     }
 
     async fn open(&self, id: VaultId) -> Result<Rc<dyn OpenVault>, String> {
@@ -274,4 +283,24 @@ pub async fn share_vault(id: VaultId, device: &Device) -> Result<bool, String> {
             fs.share_with(device).await.map_err(|e| jserr(e.into()))
         }
     }
+}
+
+/// The vaults in the account's index, each with its members. The hub
+/// can't see who a vault's members are, so this opens every vault, one
+/// at a time, and reads the roster it validated. A vault that won't open
+/// for this key is left out: the browser couldn't share it anyway.
+pub async fn held_vaults() -> Result<Vec<Held>, String> {
+    let known = WasmFs::known(&origin())
+        .await
+        .map_err(|e| jserr(e.into()))?;
+    let mut held = Vec::with_capacity(known.len());
+    for (vault_id, name) in known {
+        if let Ok(fs) = WasmFs::open(vault_id, &origin()).await {
+            held.push(Held {
+                vault: VaultItem { vault_id, name },
+                members: fs.info().members,
+            });
+        }
+    }
+    Ok(held)
 }

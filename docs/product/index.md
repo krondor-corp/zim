@@ -8,7 +8,7 @@ system does and why without describing its Rust types or storage internals.
 | Document | Description |
 |----------|-------------|
 | [Vaults](vaults.md) | Encrypted, versioned filesystems and synchronization |
-| [Sharing and Access](access-model.md) | Shareholders, hosted devices, and revocation |
+| [Sharing and Access](access-model.md) | Members, hosted devices, and revocation |
 | [Identity](identity.md) | DIDs, devices, Google authentication, and browser key custody |
 | [Cryptography](./cryptography.md) | Identity, key sharing, and content encryption |
 | [Security](./security.md) | Threat model, best practices, and implementation details |

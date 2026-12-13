@@ -91,11 +91,7 @@ async fn handle_connection<L: VaultLog + Clone + 'static>(
 where
     L::Error: std::error::Error + Send + Sync + 'static,
 {
-    let remote_id = conn.remote_node_id().map_err(|e| {
-        tracing::error!("failed to get remote node id: {e}");
-        AcceptError::from(e)
-    })?;
-    let sender_pk: PublicKey = iroh::from_iroh_public_key(&remote_id);
+    let sender_pk: PublicKey = iroh::from_iroh_public_key(&conn.remote_id());
 
     let (mut send, mut recv) = conn.accept_bi().await.map_err(|e| {
         tracing::error!("failed to accept bi stream: {e}");
@@ -108,17 +104,13 @@ where
         .map_err(|e| AcceptError::from(std::io::Error::other(e)))?;
     let req: WireRequest = bincode::deserialize(&bytes).map_err(|e| {
         tracing::error!("failed to decode WireRequest: {e}");
-        let err: Box<dyn std::error::Error + Send + Sync> =
-            anyhow!("decode WireRequest: {e}").into();
-        AcceptError::from(err)
+        AcceptError::from_boxed(anyhow!("decode WireRequest: {e}").into())
     })?;
 
     let reply = dispatch_request(&coord, sender_pk, req).await;
 
-    let reply_bytes = bincode::serialize(&reply).map_err(|e| {
-        let err: Box<dyn std::error::Error + Send + Sync> = anyhow!("encode WireReply: {e}").into();
-        AcceptError::from(err)
-    })?;
+    let reply_bytes = bincode::serialize(&reply)
+        .map_err(|e| AcceptError::from_boxed(anyhow!("encode WireReply: {e}").into()))?;
     send.write_all(&reply_bytes)
         .await
         .map_err(|e| AcceptError::from(std::io::Error::other(e)))?;

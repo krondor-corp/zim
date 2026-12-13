@@ -27,9 +27,9 @@ use iroh_blobs::{
             ExportPathMsg, ExportPathRequest, ExportProgressItem, ExportRangesItem,
             ExportRangesMsg, ExportRangesRequest, ImportBaoMsg, ImportBaoRequest,
             ImportByteStreamMsg, ImportByteStreamUpdate, ImportBytesMsg, ImportBytesRequest,
-            ImportPathMsg, ImportPathRequest, ListBlobsMsg, ListTagsMsg, ListTagsRequest,
-            ObserveMsg, ObserveRequest, RenameTagMsg, RenameTagRequest, Scope, SetTagMsg,
-            SetTagRequest, ShutdownMsg, TagInfo,
+            ImportPathMsg, ImportPathRequest, ListBlobsItem, ListBlobsMsg, ListTagsItem,
+            ListTagsMsg, ListTagsRequest, ListTempTagsItem, ObserveMsg, ObserveRequest,
+            RenameTagMsg, RenameTagRequest, Scope, SetTagMsg, SetTagRequest, ShutdownMsg, TagInfo,
         },
         Error as ApiError, Tag, TempTag,
     },
@@ -250,13 +250,17 @@ impl ObjectStoreActor {
                     match store.list().await {
                         Ok(hashes) => {
                             for hash in hashes {
-                                if tx.send(Ok(hash)).await.is_err() {
-                                    break;
+                                if tx.send(ListBlobsItem::Hash(hash)).await.is_err() {
+                                    return;
                                 }
                             }
+                            tx.send(ListBlobsItem::Done).await.ok();
                         }
                         Err(e) => {
                             warn!("ListBlobs error: {e}");
+                            tx.send(ListBlobsItem::Error(ApiError::other(e.to_string())))
+                                .await
+                                .ok();
                         }
                     }
                 });
@@ -371,7 +375,7 @@ impl ObjectStoreActor {
                     tx,
                     ..
                 } = cmd;
-                let tags: Vec<_> = self
+                let tags: Vec<TagInfo> = self
                     .tags
                     .iter()
                     .filter(move |(tag, value)| {
@@ -392,9 +396,15 @@ impl ObjectStoreActor {
                         hash: value.hash,
                         format: value.format,
                     })
-                    .map(Ok)
                     .collect();
-                tx.send(tags).await.ok();
+                self.spawn(async move {
+                    for tag in tags {
+                        if tx.send(ListTagsItem::Tag(tag)).await.is_err() {
+                            return;
+                        }
+                    }
+                    tx.send(ListTagsItem::Done).await.ok();
+                });
             }
 
             Command::SetTag(cmd) => {
@@ -475,7 +485,14 @@ impl ObjectStoreActor {
 
             Command::ListTempTags(cmd) => {
                 let tts = self.temp_tags.list();
-                cmd.tx.send(tts).await.ok();
+                self.spawn(async move {
+                    for tt in tts {
+                        if cmd.tx.send(ListTempTagsItem::Tag(tt)).await.is_err() {
+                            return;
+                        }
+                    }
+                    cmd.tx.send(ListTempTagsItem::Done).await.ok();
+                });
             }
 
             // Batch operation

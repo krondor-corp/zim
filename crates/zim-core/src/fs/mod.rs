@@ -15,9 +15,10 @@
 //!   Holds the decrypted root [`Dir`], the [`Manifest`], and the
 //!   pending [`OpsLog`]. Mutated through [`Fs::add`], [`Fs::mkdir`],
 //!   [`Fs::rm`], [`Fs::mv`]; persisted via [`Fs::save`].
-//! - [`Manifest`] — the signed top-level record of a vault version: id,
-//!   name, [`Shares`], [`Pins`], inline [`Metadata`](content_store::Metadata),
-//!   history pointer.
+//! - [`Manifest`] — one sealed vault version: plaintext links, [`Pins`],
+//!   inline [`Metadata`](content_store::Metadata) and opaque shares,
+//!   plus the encrypted [`Roster`] (members, sync peers, author,
+//!   signature) a member reads via [`Manifest::open`].
 //! - [`Dir`] — a directory's children map (`name → Entry`). Its encoded
 //!   form is what ships in the metadata pack.
 //! - [`Entry`] — what a [`Dir`] stores for each child. Either an
@@ -46,7 +47,7 @@ mod fs_inner;
 mod manifest;
 mod maybe_mime;
 mod pins;
-mod share;
+mod roster;
 #[cfg(test)]
 mod tests;
 
@@ -58,6 +59,6 @@ pub use crdt::{
 };
 pub use entry::{Dir, Entry, EntryKind};
 pub use fs_inner::{Fs, FsError, FsInner};
-pub use manifest::{Manifest, ManifestError};
+pub use manifest::{Manifest, ManifestBody, ManifestError, OpenManifest, MANIFEST_VERSION};
 pub use pins::Pins;
-pub use share::{Share, ShareError, ShareInfo, Shares};
+pub use roster::{Member, Roster};

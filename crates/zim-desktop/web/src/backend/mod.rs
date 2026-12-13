@@ -18,11 +18,11 @@ use js_sys::{Reflect, Uint8Array};
 use serde::Serialize;
 use zim_api::hub::{Device, VaultItem};
 use zim_api::Url;
-use zim_core::fs::{AbsPath, EntryKind, ShareInfo};
+use zim_core::fs::{AbsPath, EntryKind};
 use zim_core::vault::{Access, VaultId, VaultInfo, VersionSummary};
 use zim_desktop_ipc::{
-    cmd, AddHeaders, CommandError, CreateVault, Head, Listed, LogPage, VaultMove, VaultPath,
-    VaultRef, Version as Logged,
+    cmd, AddHeaders, CommandError, CreateVault, Head, Holders, Listed, LogPage, VaultMove,
+    VaultPath, VaultRef, Version as Logged,
 };
 use zim_web::backend::{Backend, OpenVault, ReadError, Version};
 
@@ -147,13 +147,13 @@ impl OpenVault for DesktopVault {
         self.writes.get() > 0
     }
 
-    /// Assembled from the daemon's head, shares, log (the head's author)
+    /// Assembled from the daemon's head, roster, log (the head's author)
     /// and vault list (the name).
     async fn info(&self) -> std::result::Result<VaultInfo, String> {
         let run = async {
             let vault = VaultRef { vault: self.id };
             let head: Head = call(cmd::VAULT_HEAD, &vault).await?;
-            let shares: Vec<ShareInfo> = call(cmd::VAULT_SHARES, &vault).await?;
+            let holders: Holders = call(cmd::VAULT_SHARES, &vault).await?;
             let top: Vec<Logged> = call(
                 cmd::VAULT_LOG,
                 &LogPage {
@@ -177,7 +177,8 @@ impl OpenVault for DesktopVault {
                 height: head.height,
                 manifest: head.link,
                 author,
-                shares,
+                members: holders.members,
+                sync: holders.sync,
             })
         };
         run.await.map_err(|e: CommandError| e.to_string())

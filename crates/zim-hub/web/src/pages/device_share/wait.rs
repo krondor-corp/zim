@@ -12,7 +12,9 @@ use zim_wasm::device_share;
 use zim_web::util::sleep;
 
 use super::{web_key, Phase};
-use crate::api::{fetch_devices, fetch_vaults, Device, VaultItem};
+use crate::api::{fetch_devices, Device};
+use crate::backend::held_vaults;
+use zim_api::hub::VaultItem;
 
 /// How often to look for the device in the roster while it signs in.
 const POLL_MS: i32 = 2_000;
@@ -42,6 +44,16 @@ pub(super) async fn wait_for_device(
             Err(e) => return phase.set(Phase::Failed(e)),
         };
         if let Some(device) = device_share::select(&roster, &key) {
+            let offerable = web_key().is_ok_and(|me| device_share::offerable(device, &me));
+            if !offerable {
+                return phase.set(Phase::Refused(
+                    "Only a signed-in zim daemon can be given vaults here. A browser finds \
+                     your vaults on its own once it unlocks your web key."
+                        .into(),
+                ));
+            }
+            // Reading members opens every vault; that takes a moment.
+            phase.set(Phase::Loading);
             let offer = match offer_for(device).await {
                 Ok(o) => o,
                 Err(e) => return phase.set(Phase::Failed(e)),
@@ -67,9 +79,8 @@ pub(super) async fn wait_for_device(
 
 /// The vaults this browser holds that `device` doesn't.
 async fn offer_for(device: &Device) -> Result<Vec<VaultItem>, String> {
-    let web_key = web_key()?;
-    let vaults = fetch_vaults().await?;
-    Ok(device_share::missing(&device.pubkey, &web_key, &vaults)
+    let held = held_vaults().await?;
+    Ok(device_share::missing(&device.pubkey, &held)
         .into_iter()
         .cloned()
         .collect())

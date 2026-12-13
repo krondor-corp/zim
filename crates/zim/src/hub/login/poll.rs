@@ -19,15 +19,18 @@ pub(super) async fn until_enrolled(
     timeout: Duration,
 ) -> Result<(), LoginError> {
     let deadline = Instant::now() + timeout;
-    let pubkey_hex = secret.public().to_hex();
+    let pubkey = secret.public();
 
     // The possession proof is fixed for the life of the loop — sign once,
     // send it on every poll. Payload is `code_bytes || pubkey_bytes`; the
-    // hub rejects any approved-grant poll that doesn't carry it.
+    // hub takes no poll without it.
     let mut payload = Vec::with_capacity(code.len() + 32);
     payload.extend_from_slice(code.as_bytes());
-    payload.extend_from_slice(&secret.public().to_bytes());
-    let signature = hex::encode(secret.sign(&payload).to_bytes());
+    payload.extend_from_slice(&pubkey.to_bytes());
+    // Registered in the same poll: the X-Wing key vault shares for this
+    // daemon are sealed to, signed by its identity key.
+    let signature = secret.sign(&payload);
+    let kem_key = secret.signed_kem_key();
 
     loop {
         if Instant::now() >= deadline {
@@ -37,7 +40,8 @@ pub(super) async fn until_enrolled(
         // with a non-JSON body, and the status is the answer.
         let res = DeviceCodePollRequest {
             code: code.to_string(),
-            signature: Some(signature.clone()),
+            signature,
+            kem_key: kem_key.clone(),
         }
         .build_request(client.base(), client.http())
         .send()
@@ -51,10 +55,11 @@ pub(super) async fn until_enrolled(
                     .json()
                     .await
                     .map_err(|e| LoginError::Hub(e.to_string()))?;
-                if body.pubkey != pubkey_hex {
+                if body.pubkey != pubkey {
                     return Err(LoginError::Hub(format!(
                         "hub enrolled a different pubkey ({} vs ours {})",
-                        body.pubkey, pubkey_hex
+                        body.pubkey.to_hex(),
+                        pubkey.to_hex()
                     )));
                 }
                 return Ok(());

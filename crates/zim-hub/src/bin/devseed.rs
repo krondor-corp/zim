@@ -13,19 +13,22 @@
 //! (`ZIM_HUB_AUTH=dev-trust`), no Google account involved.
 //!
 //! It does NOT mint a web key — that's a browser-resident keypair the
-//! user still onboards manually (the workspace UI gates on it). This
-//! only stands in for the daemon enrollments.
+//! user still onboards manually (the workspace UI gates on it). It can
+//! enroll one whose keys it is handed (a trailing `,web`), which is how
+//! the e2e harness gives its web-key actor an account.
 //!
 //! Usage:
 //!
 //! ```text
 //! ZIM_HUB_HOME=data/zim-hub \
 //! ZIM_DEV_SEED_EMAIL=dev@example.com \
-//!   zim-hub-devseed alice=<pubkey-hex> bob=<pubkey-hex>
+//!   zim-hub-devseed alice=<pubkey-hex>,<kem-key> bob=<pubkey-hex>,<kem-key>
 //! ```
 //!
-//! Each positional arg is `LABEL=PUBKEYHEX` (label optional — a bare
-//! `PUBKEYHEX` enrolls with no label). Re-running is idempotent: an
+//! Each positional arg is `LABEL=PUBKEYHEX,KEMKEY` (label optional — a
+//! bare `PUBKEYHEX,KEMKEY` enrolls with no label). `PUBKEYHEX,KEMKEY,web`
+//! enrolls the key as the account's web key instead of a daemon. `KEMKEY` is the
+//! daemon's signed X-Wing key from its `/_status/identity`. Re-running is idempotent: an
 //! already-enrolled pubkey is left alone, and the user is upgraded to
 //! admin+authorized if it wasn't already.
 //!
@@ -35,7 +38,7 @@
 use std::path::PathBuf;
 
 use anyhow::{anyhow, Context};
-use zim_crypto::PublicKey;
+use zim_crypto::{KemPublicKey, PublicKey, Signed};
 use zim_hub::database::models::{PeerKind, User, UserPeer};
 use zim_hub::database::types::DbAuthProvider;
 use zim_hub::Database;
@@ -47,6 +50,9 @@ const DEFAULT_EMAIL: &str = "dev@example.com";
 struct Peer {
     label: Option<String>,
     pubkey: PublicKey,
+    /// The device's signed X-Wing key, verified against `pubkey`.
+    kem_key: Signed<KemPublicKey>,
+    kind: PeerKind,
 }
 
 #[tokio::main]
@@ -67,7 +73,7 @@ async fn run() -> anyhow::Result<()> {
     if peers.is_empty() {
         return Err(anyhow!(
             "no peers given\n\
-             usage: zim-hub-devseed LABEL=PUBKEYHEX [LABEL=PUBKEYHEX ...]"
+             usage: zim-hub-devseed LABEL=PUBKEYHEX,KEMKEY [LABEL=PUBKEYHEX,KEMKEY ...]"
         ));
     }
 
@@ -119,7 +125,7 @@ async fn run() -> anyhow::Result<()> {
         }
     };
 
-    // 2. Enroll each daemon pubkey as a Daemon-kind device.
+    // 2. Enroll each device under the user.
     for peer in &peers {
         let label = peer.label.as_deref();
         match UserPeer::find_by_pubkey(&peer.pubkey, &db)
@@ -140,9 +146,16 @@ async fn run() -> anyhow::Result<()> {
                 );
             }
             None => {
-                UserPeer::create(user.id(), &peer.pubkey, label, PeerKind::Daemon, &db)
-                    .await
-                    .context("create user_peer row")?;
+                UserPeer::create(
+                    user.id(),
+                    &peer.pubkey,
+                    &peer.kem_key,
+                    label,
+                    peer.kind,
+                    &db,
+                )
+                .await
+                .context("create user_peer row")?;
                 println!(
                     "peer  {}{}  (enrolled)",
                     peer.pubkey.to_hex(),
@@ -152,21 +165,41 @@ async fn run() -> anyhow::Result<()> {
         }
     }
 
-    println!("\nseeded {} daemon(s) for {email}", peers.len());
+    println!("\nseeded {} device(s) for {email}", peers.len());
     Ok(())
 }
 
-/// Parse `LABEL=PUBKEYHEX` (or bare `PUBKEYHEX`) positional args.
+/// Parse `LABEL=PUBKEYHEX,KEMKEY` (or bare `PUBKEYHEX,KEMKEY`)
+/// positional args. `KEMKEY` is the daemon's signed X-Wing key as
+/// `/_status/identity` reports it; it must be signed by `PUBKEYHEX`.
 fn parse_peers(args: impl Iterator<Item = String>) -> anyhow::Result<Vec<Peer>> {
     let mut out = Vec::new();
     for arg in args {
-        let (label, hex) = match arg.split_once('=') {
-            Some((l, h)) => (Some(l.to_string()), h.to_string()),
+        let (label, keys) = match arg.split_once('=') {
+            Some((l, k)) => (Some(l.to_string()), k.to_string()),
             None => (None, arg),
         };
+        let (keys, kind) = match keys.strip_suffix(",web") {
+            Some(keys) => (keys, PeerKind::Web),
+            None => (keys.as_str(), PeerKind::Daemon),
+        };
+        let (hex, kem) = keys
+            .split_once(',')
+            .ok_or_else(|| anyhow!("`{keys}`: expected PUBKEYHEX,KEMKEY[,web]"))?;
         let pubkey =
             PublicKey::from_hex(hex.trim()).map_err(|e| anyhow!("bad pubkey hex `{hex}`: {e}"))?;
-        out.push(Peer { label, pubkey });
+        let kem_key: Signed<KemPublicKey> = kem
+            .parse()
+            .map_err(|e| anyhow!("bad kem key for `{hex}`: {e}"))?;
+        kem_key
+            .verify(&pubkey)
+            .map_err(|e| anyhow!("kem key for `{hex}`: {e}"))?;
+        out.push(Peer {
+            label,
+            pubkey,
+            kem_key,
+            kind,
+        });
     }
     Ok(out)
 }

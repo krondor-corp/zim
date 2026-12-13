@@ -1,225 +1,31 @@
 //! Browser-side vault — a real networked `Vault` over the hub's HTTP API.
 //!
-//! [`WasmFs`] wraps `Vault<HubBlobStore, HubVaultLog>`. The two backends are
-//! the browser equivalents of the daemon's local stores, and both hold
-//! nothing but a base [`Url`] + a `reqwest::Client`: every request is a typed
-//! route dispatched through [`crate::api::call`], which owns auth + transport.
+//! [`WasmFs`] is the JS-facing handle on a vault the web key has open.
+//! The work is `zim_api::hub::web_key`: the stores over the hub's
+//! routes, and the flow that picks a head out of the hub's tips. This
+//! module gives it the session key and the browser's transport.
 //!
 //! This module is wasm32-only (reqwest's wasm client needs a browser
 //! `fetch`); `lib.rs` gates it behind `#[cfg(target_arch = "wasm32")]`.
 
-use std::io::Read;
-use std::str::FromStr;
-
-use async_trait::async_trait;
-use bytes::Bytes;
-use reqwest::{Client, StatusCode};
 use url::Url;
 use wasm_bindgen::prelude::*;
 
 use zim_api::hub::mirror::{self, PublicationRequest, PublishRequest, UnpublishRequest};
-use zim_api::hub::{Device, DeviceKind};
-use zim_core::blobs::{BlobError, BlobStore};
-use zim_core::linked_data::{Hash, Link};
-use zim_core::vault::log::{Head, VaultLog, VaultLogError};
-use zim_core::vault::{Vault, VaultId, VaultInfo};
+use zim_api::hub::web_key::{self, HubVault, WebKey};
+use zim_api::hub::Device;
+use zim_core::vault::{VaultId, VaultInfo};
 
-use crate::api::{self, GetBlob, GetHead, GetLog, PostHead, PutBlob};
+use crate::api::{self, SdkTransport};
 use crate::read;
 use crate::SESSION_KEY;
 use zim_core::fs::EntryKind;
 
-fn blob_err(e: String) -> BlobError {
-    BlobError::Store(anyhow::anyhow!(e))
-}
-
-// ---------------------------------------------------------------------------
-// HubBlobStore — stateless content store over /api/v0/blob.
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug)]
-pub struct HubBlobStore {
-    client: Client,
-    base: Url,
-}
-
-impl HubBlobStore {
-    pub(crate) fn new(base: Url) -> Self {
-        Self {
-            client: Client::new(),
-            base,
-        }
-    }
-}
-
-#[async_trait]
-impl BlobStore for HubBlobStore {
-    async fn get(&self, hash: &Hash) -> Result<Bytes, BlobError> {
-        match api::try_call(&self.base, &self.client, GetBlob(*hash)).await {
-            Ok(bytes) => Ok(bytes),
-            Err(e) if e.status == Some(StatusCode::NOT_FOUND) => Err(BlobError::NotFound(*hash)),
-            Err(e) => Err(blob_err(e.message)),
-        }
-    }
-
-    async fn put(&self, data: Vec<u8>) -> Result<Hash, BlobError> {
-        let resp = api::call(&self.base, &self.client, PutBlob(data))
-            .await
-            .map_err(blob_err)?;
-        Hash::from_str(&resp.hash).map_err(|e| blob_err(e.to_string()))
-    }
-
-    async fn put_reader(
-        &self,
-        mut reader: Box<dyn Read + Send + 'static>,
-    ) -> Result<Hash, BlobError> {
-        let mut buf = Vec::new();
-        reader
-            .read_to_end(&mut buf)
-            .map_err(|e| BlobError::Store(e.into()))?;
-        self.put(buf).await
-    }
-
-    async fn stat(&self, hash: &Hash) -> Result<bool, BlobError> {
-        match self.get(hash).await {
-            Ok(_) => Ok(true),
-            Err(BlobError::NotFound(_)) => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// HubVaultLog — per-vault head log over /api/v0/vaults/{id}/...
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug)]
-pub struct HubVaultLog {
-    client: Client,
-    base: Url,
-}
-
-impl HubVaultLog {
-    pub(crate) fn new(base: Url) -> Self {
-        Self {
-            client: Client::new(),
-            base,
-        }
-    }
-}
-
-#[async_trait]
-impl VaultLog for HubVaultLog {
-    type Error = String;
-
-    async fn head(&self, id: VaultId, height: Option<u64>) -> Result<Head, VaultLogError<String>> {
-        // The hub's /head endpoint hands back the canonical head + height
-        // in one round-trip; use it for "current" reads. Historical reads
-        // at an explicit height fall through to the height-indexed walk.
-        if height.is_none() {
-            let resp = api::call(&self.base, &self.client, GetHead(id))
-                .await
-                .map_err(VaultLogError::Provider)?;
-            return Ok(Head::new(resp.link, resp.height));
-        }
-        let height = height.expect("checked Some above");
-        self.heads(id, height)
-            .await?
-            .into_iter()
-            .max()
-            .map(|link| Head::new(link, height))
-            .ok_or(VaultLogError::HeadNotFound(height))
-    }
-
-    async fn exists(&self, id: VaultId) -> Result<bool, VaultLogError<String>> {
-        Ok(api::call(&self.base, &self.client, GetHead(id))
-            .await
-            .is_ok())
-    }
-
-    async fn height(&self, id: VaultId) -> Result<u64, VaultLogError<String>> {
-        let resp = api::call(&self.base, &self.client, GetHead(id))
-            .await
-            .map_err(VaultLogError::Provider)?;
-        Ok(resp.height)
-    }
-
-    async fn heads(&self, id: VaultId, height: u64) -> Result<Vec<Link>, VaultLogError<String>> {
-        let resp = api::call(
-            &self.base,
-            &self.client,
-            GetLog {
-                id,
-                from: height,
-                limit: 1,
-            },
-        )
-        .await
-        .map_err(VaultLogError::Provider)?;
-        Ok(resp
-            .entries
-            .into_iter()
-            .filter(|e| e.height == height)
-            .map(|e| e.link)
-            .collect())
-    }
-
-    async fn append(
-        &self,
-        id: VaultId,
-        _name: String,
-        current: Link,
-        _prev: Option<Link>,
-        _height: u64,
-    ) -> Result<(), VaultLogError<String>> {
-        api::call(
-            &self.base,
-            &self.client,
-            PostHead {
-                id,
-                manifest_hash: current.hash().to_hex(),
-            },
-        )
-        .await
-        .map_err(VaultLogError::Provider)
-    }
-
-    async fn has(&self, id: VaultId, link: Link) -> Result<Vec<u64>, VaultLogError<String>> {
-        let top = self.height(id).await?;
-        let resp = api::call(
-            &self.base,
-            &self.client,
-            GetLog {
-                id,
-                from: top,
-                limit: 100,
-            },
-        )
-        .await
-        .map_err(VaultLogError::Provider)?;
-        Ok(resp
-            .entries
-            .into_iter()
-            .filter(|e| e.link == link)
-            .map(|e| e.height)
-            .collect())
-    }
-
-    async fn list_vaults(&self) -> Result<Vec<VaultId>, VaultLogError<String>> {
-        // The browser never enumerates the hub's whole log; it opens
-        // vaults it already knows by id.
-        Ok(Vec::new())
-    }
-}
-
-// ---------------------------------------------------------------------------
-// WasmFs — the JS-facing handle.
-// ---------------------------------------------------------------------------
-
 #[wasm_bindgen]
 pub struct WasmFs {
-    vault: Vault<HubBlobStore, HubVaultLog>,
-    base: Url,
+    vault: HubVault<SdkTransport>,
+    web_key: WebKey<SdkTransport>,
+    transport: SdkTransport,
 }
 
 pub(crate) fn session_key() -> Result<zim_crypto::PrivateKey, JsError> {
@@ -237,31 +43,53 @@ pub(crate) fn parse_base(hub_base: &str) -> Result<Url, JsError> {
         .map_err(|e| JsError::new(&format!("invalid hub url: {e}")))
 }
 
+/// The session's web key against the hub at `hub_base`.
+pub(crate) fn session(hub_base: &str) -> Result<(WebKey<SdkTransport>, SdkTransport), JsError> {
+    let transport = SdkTransport::new(parse_base(hub_base)?);
+    Ok((WebKey::new(transport.clone(), session_key()?), transport))
+}
+
 // Rust-only surface: the SPA links this crate directly, so these hand it
 // typed values instead of JSON for JS.
 impl WasmFs {
-    /// Open an existing vault. Fetches the head from the hub, pulls the
-    /// manifest blob, recovers the local share, and materialises the
-    /// tree. Blobs are fetched lazily thereafter.
+    /// Open an existing vault at the head this key validates among the
+    /// hub's tips (the hub cannot name one), and remember that head as
+    /// the vault's trust anchor. Blobs are fetched lazily thereafter. A
+    /// vault opened for the first time joins the account's index under
+    /// a default label.
     pub async fn open(id: VaultId, hub_base: &str) -> Result<WasmFs, JsError> {
-        let pk = session_key()?;
-        let base = parse_base(hub_base)?;
-        let vault = Vault::open(
-            id,
-            HubBlobStore::new(base.clone()),
-            HubVaultLog::new(base.clone()),
-            &pk,
-        )
-        .await
-        .map_err(|e| JsError::new(&format!("open: {e}")))?;
-        Ok(WasmFs { vault, base })
+        let (web_key, transport) = session(hub_base)?;
+        let vault = web_key
+            .open(id)
+            .await
+            .map_err(|e| JsError::new(&format!("open: {e}")))?;
+        Ok(WasmFs {
+            vault,
+            web_key,
+            transport,
+        })
+    }
+
+    /// The account's vaults with this key's labels for them: its
+    /// encrypted index on the hub, after taking in any invites. The hub
+    /// keeps no list it can read.
+    pub async fn known(hub_base: &str) -> Result<Vec<(VaultId, String)>, JsError> {
+        let (web_key, _) = session(hub_base)?;
+        let vaults = web_key
+            .vaults()
+            .await
+            .map_err(|e| JsError::new(&format!("vaults: {e}")))?;
+        Ok(vaults
+            .into_iter()
+            .map(|entry| (entry.vault_id, entry.label))
+            .collect())
     }
 
     pub fn id(&self) -> VaultId {
         self.vault.id()
     }
 
-    /// The open manifest's header and shareholders. No network.
+    /// The open vault's header, members and sync peers. No network.
     pub fn info(&self) -> VaultInfo {
         self.vault.info()
     }
@@ -273,65 +101,50 @@ impl WasmFs {
 
     /// Where the hub's public gateway serves this vault.
     pub fn gateway_url(&self) -> Url {
-        mirror::gateway_url(&self.base, self.vault.id())
+        mirror::gateway_url(self.transport.base(), self.vault.id())
     }
 
     /// Whether this account publishes the vault through the hub's gateway.
     pub async fn is_published(&self) -> Result<bool, JsError> {
-        api::call(
-            &self.base,
-            &Client::new(),
-            PublicationRequest {
-                vault_id: self.vault.id(),
-            },
-        )
-        .await
-        .map(|r| r.published)
-        .map_err(|e| JsError::new(&format!("publication: {e}")))
+        let req = PublicationRequest {
+            vault_id: self.vault.id(),
+        };
+        web_key::call(&self.transport, req)
+            .await
+            .map(|r| r.published)
+            .map_err(|e| JsError::new(&format!("publication: {e}")))
     }
 
     /// Publish through the hub's gateway: seal this version's root state
     /// to the hub's key as a detached share (off the manifest, so the hub
     /// reads every later version but can't author one) and hand it over.
     pub async fn publish(&self) -> Result<(), JsError> {
-        let hub = api::resolve_hub_key(&self.base)
+        let hub = api::resolve_hub(self.transport.base())
             .await
             .map_err(|e| JsError::new(&format!("resolve hub key: {e}")))?;
         let share = self
             .vault
-            .detached_share(&hub)
+            .detached_share(&hub.kem_pk)
             .map_err(|e| JsError::new(&format!("seal to the hub: {e}")))?;
         let req = PublishRequest {
             vault_id: self.vault.id(),
             share,
         };
-        api::call(&self.base, &Client::new(), req)
+        web_key::call(&self.transport, req)
             .await
             .map_err(|e| JsError::new(&format!("publish: {e}")))
     }
 
-    /// Share this vault with `device`, an account device from the roster,
-    /// and save: one new version, announced by the hub to every
-    /// shareholder, the device included. A no-op (`false`, no version)
-    /// when the manifest this handle verified already has its share.
-    /// A browser key is reached through the hub, a daemon directly
-    /// ([`device_share::via`](crate::device_share::via)).
+    /// Make `device`, an entry from the account's device roster, a
+    /// member of this vault, and save: one new version, which the hub
+    /// announces to the account's daemons, the device included. Sealed
+    /// to the key agreement key the device signed. A no-op (`false`, no
+    /// version) when the roster this handle validated already lists it.
     pub async fn share_with(&mut self, device: &Device) -> Result<bool, JsError> {
-        if self.vault.manifest().get_share(&device.pubkey).is_some() {
-            return Ok(false);
-        }
-        let via = match device.kind {
-            DeviceKind::Daemon => None,
-            DeviceKind::Web => {
-                let hub = api::resolve_hub_key(&self.base)
-                    .await
-                    .map_err(|e| JsError::new(&format!("resolve hub key: {e}")))?;
-                crate::device_share::via(device.kind, &hub)
-            }
-        };
+        let member = crate::device_share::member(device).map_err(|e| JsError::new(&e))?;
         let granted = self
             .vault
-            .grant(device.pubkey, via)
+            .grant(member)
             .map_err(|e| JsError::new(&format!("seal to the device: {e}")))?;
         if granted {
             self.save().await?;
@@ -341,15 +154,12 @@ impl WasmFs {
 
     /// Stop publishing through the hub's gateway.
     pub async fn unpublish(&self) -> Result<(), JsError> {
-        api::call(
-            &self.base,
-            &Client::new(),
-            UnpublishRequest {
-                vault_id: self.vault.id(),
-            },
-        )
-        .await
-        .map_err(|e| JsError::new(&format!("unpublish: {e}")))
+        let req = UnpublishRequest {
+            vault_id: self.vault.id(),
+        };
+        web_key::call(&self.transport, req)
+            .await
+            .map_err(|e| JsError::new(&format!("unpublish: {e}")))
     }
 }
 
@@ -357,57 +167,41 @@ impl WasmFs {
 impl WasmFs {
     /// Initialise a brand-new vault on the hub and share it with every device
     /// enrolled to `user_id`. We resolve the user's did:web document to its
-    /// full key set and seal the vault secret to every device right in the
-    /// genesis manifest — one head, no chain advance — so the owner's other
-    /// devices (daemons + other browsers) have access from the first commit.
-    /// The owner share is stamped with the hub as its `via` so daemons reach
-    /// this browser through the hub. Resolution failure is surfaced, not
-    /// swallowed.
+    /// devices and their key agreement keys, and seal the vault to all of
+    /// them right in the genesis manifest: one head, no chain advance, so
+    /// the owner's other devices have access from the first commit. The hub
+    /// joins the vault's sync list, because this browser has no endpoint of
+    /// its own: daemons push there, and the browser reads from there. The
+    /// vault is filed in the account's index under `name`.
+    /// Resolution failure is surfaced, not swallowed.
     pub async fn init(name: String, hub_base: String, user_id: String) -> Result<WasmFs, JsError> {
-        let pk = session_key()?;
-        let base = parse_base(&hub_base)?;
+        let (web_key, transport) = session(&hub_base)?;
+        let base = transport.base();
 
-        // Resolve the user's did:web document to its full enrolled key set
-        // *first*, then seal the vault secret to every device right in the
-        // genesis manifest. One head, no chain advance — so the hub has
-        // nothing to conflict on (it accepts a genesis unconditionally).
-        // A resolution failure is surfaced, not swallowed.
-        let keys = crate::api::resolve_user_keys(&base, &user_id)
+        let members = api::resolve_user_members(base, &user_id)
             .await
             .map_err(|e| JsError::new(&format!("share with your devices failed: {e}")))?;
-
-        // The owner is *this browser's* web key — reachable only through the
-        // hub, never dialed directly over iroh. Seal the genesis owner share
-        // with the hub as its `via`, so a daemon that advances the vault
-        // announces to the hub (which mirrors the new head for the browser to
-        // read) instead of trying to dial the browser and failing.
-        let hub_key = crate::api::resolve_hub_key(&base)
+        let hub = api::resolve_hub(base)
             .await
             .map_err(|e| JsError::new(&format!("resolve hub key: {e}")))?;
-        let owner_via = Some(zim_did::Did::from_key(&hub_key));
-        // The did.json doesn't say which keys are daemons vs browsers, so
-        // every device is sealed as directly dialed.
-        let shares: Vec<_> = keys.into_iter().map(|k| (k, None)).collect();
 
-        let vault = Vault::init_with_shares(
-            name,
-            &pk,
-            owner_via,
-            &shares,
-            HubBlobStore::new(base.clone()),
-            HubVaultLog::new(base.clone()),
-        )
-        .await
-        .map_err(|e| JsError::new(&format!("init: {e}")))?;
+        let vault = web_key
+            .create(name, &members, &[hub.node])
+            .await
+            .map_err(|e| JsError::new(&format!("init: {e}")))?;
 
         web_sys::console::log_1(
             &format!(
                 "vault init: genesis sealed to {} device key(s) for user {user_id}",
-                vault.manifest().shares().iter().count()
+                vault.roster().members().count()
             )
             .into(),
         );
-        Ok(WasmFs { vault, base })
+        Ok(WasmFs {
+            vault,
+            web_key,
+            transport,
+        })
     }
 
     /// Read and decrypt a file's plaintext bytes. When the tree points at
@@ -460,19 +254,21 @@ impl WasmFs {
             .map_err(|e| JsError::new(&format!("mv: {e}")))
     }
 
-    /// Fast-forward to the hub's current head if it moved (another device
-    /// wrote). Returns `true` when the tree changed. Staged, unsaved
-    /// mutations are discarded on a real refresh — save first, or replay.
+    /// Follow the hub: when its tips are no longer just the head this
+    /// handle is at (another device wrote, or someone pushed a branch),
+    /// resolve the valid head again and move there. Returns `true` when
+    /// the tree changed. Staged, unsaved mutations are discarded on a
+    /// real refresh — save first, or replay.
     pub async fn refresh(&mut self) -> Result<bool, JsError> {
-        self.vault
-            .refresh()
+        self.web_key
+            .refresh(&mut self.vault)
             .await
             .map_err(|e| JsError::new(&format!("refresh: {e}")))
     }
 
     /// Persist staged mutations. `Vault::save` uploads the new manifest
-    /// blob and any new file blobs via `HubBlobStore`, then `POST`s the new
-    /// head via `HubVaultLog` — all inline.
+    /// blob and any new file blobs, then `POST`s the new head — all
+    /// inline, through the hub-backed stores.
     pub async fn save(&mut self) -> Result<(), JsError> {
         self.vault
             .save()

@@ -6,11 +6,11 @@
 //! multi-user `user_peers` registry, a test stub) is the binary's
 //! business, not the protocol's.
 //!
-//! The hook fires on **every** `HeadAdvanced`, not just unknown vaults:
-//! a first-time share to a new recipient lands as an *advance* to an
-//! existing vault, so a policy that only ran for new vaults would miss
-//! it. [`IncomingSync::known_vault`] lets a policy fast-path known
-//! vaults if it wants to.
+//! The hook fires on **every** `HeadAdvanced`, not just unknown vaults.
+//! A push says who sent it and which vault it is for, nothing else: the
+//! roster is encrypted, so a policy decides on the *sender*.
+//! [`IncomingSync::known_vault`] lets a policy fast-path known vaults if
+//! it wants to.
 
 use async_trait::async_trait;
 
@@ -22,10 +22,6 @@ use zim_crypto::PublicKey;
 pub struct IncomingSync {
     /// Who dialed us and pushed.
     pub sender: PublicKey,
-    /// The shareholder client this push is *for*. Equal to the receiver
-    /// for a direct peer; a hosted device (e.g. a browser key) for a
-    /// relay, where the receiver (the hub) is not the recipient.
-    pub recipient: PublicKey,
     pub vault_id: VaultId,
     /// Whether we already mirror this vault. A policy may fast-path
     /// known vaults rather than re-gating every advance.

@@ -15,8 +15,10 @@
 //! (zero-network, [`Did::pubkey`]) and hits the resolver only for
 //! `did:web`.
 
+mod members;
 pub mod memory;
 
+pub use members::{resolve_members, ResolvedMember, ResolvedMembers};
 pub use memory::StaticResolver;
 
 use async_trait::async_trait;
@@ -35,6 +37,17 @@ pub enum ResolveError {
     InvalidDocument(String),
     #[error("unsupported method `{0}` for resolution")]
     UnsupportedMethod(String),
+    /// The account was resolved before and the one key it lists as
+    /// reached through a relay was pinned then. That key never
+    /// rotates, so a different one now means the document is not the
+    /// account's. Nothing is stored and nothing is sealed; the only
+    /// way past is to remove the account's keys and add it again.
+    #[error(
+        "the relayed key of {0} changed since it was first resolved. That key never \
+         rotates, so this document is refused. If the account really was rebuilt, \
+         remove it from your peers and add it again"
+    )]
+    WebKeyChanged(String),
 }
 
 // Two spellings of one trait: native futures are `Send` (the daemon
@@ -52,20 +65,6 @@ pub trait DidResolver: 'static {
     async fn resolve(&self, did: &Did) -> Result<DidDocument, ResolveError>;
 }
 
-/// Return the first decodable ed25519 pubkey in the document.
-/// DIDs describe where to find a key — routing decisions belong to
-/// the caller (e.g. whether this key is a relay `via` or `recipient`).
-pub fn pick_pubkey(doc: &DidDocument) -> Result<PublicKey, ResolveError> {
-    for vm in &doc.verification_method {
-        if let Ok(pk) = vm.pubkey() {
-            return Ok(pk);
-        }
-    }
-    Err(ResolveError::InvalidDocument(
-        "no decodable verification method in document".into(),
-    ))
-}
-
 /// Convenience: turn a [`Did`] into a concrete pubkey,
 /// short-circuiting for `did:key` and resolving `did:web` via
 /// `resolver`.
@@ -79,47 +78,45 @@ pub async fn resolve_pubkey<R: DidResolver + ?Sized>(
             .ok_or_else(|| ResolveError::InvalidDocument(format!("undecodable did:key {did}"))),
         DidMethod::Web => {
             let doc = resolver.resolve(did).await?;
-            pick_pubkey(&doc)
+            Ok(doc.first_key().sign_id())
         }
         DidMethod::Other(m) => Err(ResolveError::UnsupportedMethod(m.to_string())),
     }
 }
 
-// ─── Reach: seal target + dial target ─────────────────────────────
+// ─── Reach: who to seal to, and where they sync ───────────────────
 
-/// The reachability of one client behind a [`Did`]: who to seal a
-/// secret **to** (`client`), and how to **reach/dial** them (`via`).
+/// One client behind a [`Did`]: the device's identity (`client`), and
+/// the hub, if any, that hosts the identity and therefore holds vaults
+/// on its behalf (`host`).
 ///
-/// This is the unit the hosted-DID protocol shares against — one `Reach`
-/// becomes one manifest share. `via` is what folds the old separate
-/// `Relay` type away:
+/// This is identity expansion only. It carries no key agreement key:
+/// sharing resolves roster members with [`resolve_members`] instead.
 ///
-/// - `did:key:…` → `via = None`: the client is dialed directly (its iroh
-///   `NodeId` is the key).
-/// - `did:web:<host>:…` → `via = Some((did:web:<host>, host_key))`: the
-///   secret is still sealed to `client` (zero-knowledge — the host never
-///   gets it), but sync dials the **host**, never the client.
+/// - `did:key:…` → `host = None`: the client is a peer in its own
+///   right (its iroh `NodeId` is the key).
+/// - `did:web:<host>:…` → `host = Some(host_key)`: the hub the
+///   account's devices are reached through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reach {
-    /// Seal target — the verification-method key the secret is sealed to.
+    /// The client's Ed25519 identity — who the share is *for*.
     pub client: PublicKey,
-    /// Dial/ping target. `None` for a directly-dialable `did:key`;
-    /// `Some((host_did, host_key))` for a hosted `did:web`.
-    pub via: Option<(Did, PublicKey)>,
+    /// The peer key of the hub hosting this identity. `None` for a
+    /// `did:key`.
+    pub host: Option<PublicKey>,
 }
 
-/// Resolve a [`Did`] to the full set of clients it names, each with
-/// its dial target — the foundational hosted-DID operation.
+/// Resolve a [`Did`] to the full set of clients it names — the
+/// foundational hosted-DID operation.
 ///
-/// - `did:key` → one directly-dialable client (`via: None`).
+/// - `did:key` → one client, no host.
 /// - `did:web` → one client **per verification method** in the resolved
-///   document (the whole device set for an account DID), all reached via
-///   the host: the host-only `did:web:<host>` is resolved once to its
-///   peer key, shared as every client's `via`.
+///   document (the whole device set for an account DID), all hosted by
+///   the same hub: the host-only `did:web:<host>` is resolved once to
+///   its peer key.
 ///
-/// Each returned `Reach` maps to one manifest share, so sharing to a
-/// single account DID seals the secret to every device individually
-/// while routing all of them through the one host.
+/// Each returned `Reach` maps to one roster member, so sharing to a
+/// single account DID seals the secret to every device individually.
 pub async fn resolve_reaches<R: DidResolver + ?Sized>(
     did: &Did,
     resolver: &R,
@@ -129,33 +126,19 @@ pub async fn resolve_reaches<R: DidResolver + ?Sized>(
             client: did.pubkey().ok_or_else(|| {
                 ResolveError::InvalidDocument(format!("undecodable did:key {did}"))
             })?,
-            via: None,
+            host: None,
         }]),
         DidMethod::Web => {
             let doc = resolver.resolve(did).await?;
-            let clients: Vec<PublicKey> = doc
-                .verification_method
-                .iter()
-                .filter_map(|vm| vm.pubkey().ok())
-                .collect();
-            if clients.is_empty() {
-                return Err(ResolveError::InvalidDocument(format!(
-                    "no decodable verification method in {did}"
-                )));
-            }
-            // Dial target: the host-only `did:web:<host>` (strip path +
-            // fragment), resolved to its peer key. One lookup, shared by
-            // every client.
-            let host = host_did(did)?;
-            let host_doc = resolver.resolve(&host).await?;
-            let host_key = pick_pubkey(&host_doc)?;
-            let via = Some((host, host_key));
+            let clients: Vec<PublicKey> = doc.keys().iter().map(|k| k.sign_id()).collect();
+            // The host-only `did:web:<host>` (strip path + fragment),
+            // resolved to its peer key. One lookup, shared by every
+            // client.
+            let host_doc = resolver.resolve(&host_did(did)?).await?;
+            let host = Some(host_doc.first_key().sign_id());
             Ok(clients
                 .into_iter()
-                .map(|client| Reach {
-                    client,
-                    via: via.clone(),
-                })
+                .map(|client| Reach { client, host })
                 .collect())
         }
         DidMethod::Other(m) => Err(ResolveError::UnsupportedMethod(m.to_string())),
@@ -279,40 +262,38 @@ mod tests {
             .unwrap();
         assert_eq!(reaches.len(), 1);
         assert_eq!(reaches[0].client, sk.public());
-        assert!(reaches[0].via.is_none(), "did:key dials directly");
+        assert!(reaches[0].host.is_none(), "a did:key has no host");
     }
 
     #[tokio::test]
-    async fn resolve_reaches_web_seals_each_device_dials_host() {
-        use crate::did_key::did_key_encode;
-        use crate::document::VerificationMethod;
+    async fn resolve_reaches_web_seals_each_device_and_names_the_host() {
+        let signed =
+            |key: &zim_crypto::PrivateKey, reach| (key.public(), key.signed_kem_key(), reach);
 
-        let vm = |pk: &PublicKey, ctrl: &str| VerificationMethod {
-            id: format!("{ctrl}#k"),
-            public_key_multibase: did_key_encode(pk),
-        };
-
-        let host_key = zim_crypto::PrivateKey::generate().public();
-        let dev1 = zim_crypto::PrivateKey::generate().public();
-        let dev2 = zim_crypto::PrivateKey::generate().public();
+        let host = zim_crypto::PrivateKey::generate();
+        let dev1 = zim_crypto::PrivateKey::generate();
+        let dev2 = zim_crypto::PrivateKey::generate();
+        let host_key = host.public();
+        let relay = crate::KeyReach::Relay { peer: host_key };
+        let (dev1, dev2) = (signed(&dev1, relay), signed(&dev2, crate::KeyReach::Peer));
+        let (dev1_key, dev2_key) = (dev1.0, dev2.0);
 
         let mut docs = HashMap::new();
         docs.insert(
             "did:web:hub.example.com".to_string(),
-            DidDocument {
-                id: "did:web:hub.example.com".into(),
-                verification_method: vec![vm(&host_key, "did:web:hub.example.com")],
-            },
+            DidDocument::new(
+                Did::parse("did:web:hub.example.com").unwrap(),
+                [signed(&host, crate::KeyReach::Peer)],
+            )
+            .unwrap(),
         );
         docs.insert(
             "did:web:hub.example.com:u:alice".to_string(),
-            DidDocument {
-                id: "did:web:hub.example.com:u:alice".into(),
-                verification_method: vec![
-                    vm(&dev1, "did:web:hub.example.com:u:alice"),
-                    vm(&dev2, "did:web:hub.example.com:u:alice"),
-                ],
-            },
+            DidDocument::new(
+                Did::parse("did:web:hub.example.com:u:alice").unwrap(),
+                [dev1, dev2],
+            )
+            .unwrap(),
         );
         let r = StaticResolver::new(docs);
 
@@ -322,12 +303,10 @@ mod tests {
         // One reach per device, each sealed to its own key…
         assert_eq!(reaches.len(), 2);
         let clients: Vec<_> = reaches.iter().map(|r| r.client).collect();
-        assert!(clients.contains(&dev1) && clients.contains(&dev2));
-        // …and every one dials the same host (never the client).
+        assert!(clients.contains(&dev1_key) && clients.contains(&dev2_key));
+        // …and every one is hosted by the same hub.
         for reach in &reaches {
-            let (host_did, hk) = reach.via.as_ref().expect("hosted device → via Some");
-            assert_eq!(host_did.as_str(), "did:web:hub.example.com");
-            assert_eq!(*hk, host_key);
+            assert_eq!(reach.host, Some(host_key));
         }
     }
 }

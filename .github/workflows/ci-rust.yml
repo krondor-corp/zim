@@ -13,16 +13,10 @@ jobs:
         include:
           - variant: fuse
             cargo-features: "--all-features"
-            install-fuse: true
           - variant: no-fuse
             cargo-features: "--no-default-features"
-            install-fuse: false
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        if: matrix.install-fuse
-        run: sudo apt-get update && sudo apt-get install -y libfuse3-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -67,16 +61,10 @@ jobs:
         include:
           - variant: fuse
             cargo-features: "--all-features"
-            install-fuse: true
           - variant: no-fuse
             cargo-features: "--no-default-features"
-            install-fuse: false
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        if: matrix.install-fuse
-        run: sudo apt-get update && sudo apt-get install -y libfuse3-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -112,23 +100,17 @@ jobs:
 
   build:
     name: Build (${{ matrix.variant }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
           - variant: fuse
             cargo-features: "--all-features"
-            install-fuse: true
           - variant: no-fuse
             cargo-features: "--no-default-features"
-            install-fuse: false
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install system dependencies
-        if: matrix.install-fuse
-        run: sudo apt-get update && sudo apt-get install -y libfuse3-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -161,3 +143,19 @@ jobs:
         run: make build
         env:
           CARGO_FEATURES: ${{ matrix.cargo-features }}
+
+      - name: Verify Linux FUSE binary on Ubuntu 24.04
+        if: matrix.variant == 'fuse'
+        run: |
+          cargo build --package zim-cli --features hub,fuse
+          docker run --rm \
+            -v "${{ github.workspace }}/target/debug/zim:/usr/local/bin/zim:ro" \
+            ubuntu:24.04 sh -eu -c '
+              ldd /usr/local/bin/zim
+              if ldd /usr/local/bin/zim | grep -E "not found|libfuse"; then
+                echo "Unexpected shared library dependency in zim binary" >&2
+                exit 1
+              fi
+              /usr/local/bin/zim --help >/dev/null
+              /usr/local/bin/zim version
+            '

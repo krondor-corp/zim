@@ -113,10 +113,19 @@ fn force_unmount_stale(path: &Path) {
         .arg(path)
         .output();
     #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("fusermount")
-        .args(["-u", "-z"])
-        .arg(path)
-        .output();
+    {
+        if std::process::Command::new("fusermount3")
+            .args(["-u", "-z"])
+            .arg(path)
+            .output()
+            .is_err()
+        {
+            let _ = std::process::Command::new("fusermount")
+                .args(["-u", "-z"])
+                .arg(path)
+                .output();
+        }
+    }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = path;
 }

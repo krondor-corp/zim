@@ -13,7 +13,7 @@ versioned, and synced like any other vault change.
 FUSE must be installed:
 
 - **macOS** — [macFUSE](https://macfuse.github.io)
-- **Linux** — `fuse3` (`libfuse3` on most distros)
+- **Linux** — `fuse3`
 
 The `zim` binary must be built with FUSE support. The install script
 ships the FUSE build on macOS (Apple Silicon) and Linux (x64); on other

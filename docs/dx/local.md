@@ -244,7 +244,7 @@ signing is configured in the repo.
 
 ## FUSE mounting
 
-FUSE is always on under `make dev`; with `./bin/dev` directly it's opt-in. `./bin/dev run --fuse` (or `export ZIM_DEV_FUSE=1`) builds the daemon with the `fuse` feature so `zim mount` works; without it the daemons build plain and `zim mount` 404s. The flag errors loudly if no native lib is found (install macFUSE on macOS, `libfuse3-dev` on Linux).
+FUSE is always on under `make dev`; with `./bin/dev` directly it's opt-in. `./bin/dev run --fuse` (or `export ZIM_DEV_FUSE=1`) builds the daemon with the `fuse` feature so `zim mount` works; without it the daemons build plain and `zim mount` 404s. The flag errors loudly if FUSE is not installed (install macFUSE on macOS, `fuse3` on Linux).
 
 FUSE correctness is exercised by the fixture system: `./bin/dev seed` (or `./bin/dev fixtures apply`) runs the declarative `fuse_*` fixtures in `bin/dev_/fixtures.toml` — mount, read/write/mv/rm through the mountpoint, each write cross-checked against the vault via `vault_read` — and auto-skips them when FUSE is unavailable (`./bin/dev fuse-check` reports which). Fixture failures are real failures; skips are not.
 

@@ -113,12 +113,14 @@ zim_watch_dirs() {
     echo "-w crates/zim/src -w crates/zim-peer/src -w crates/zim-core/src -w crates/zim-crypto/src -w crates/zim-did/src"
 }
 
-# True when the platform's FUSE lib is installed (macFUSE / libfuse).
+# True when the platform can build and run FUSE mounts (macFUSE on macOS;
+# Linux uses fuser's pure-Rust backend and only needs fusermount3/fusermount at runtime).
 fuse_lib_present() {
-    if [[ "$(uname -s)" == "Darwin" && -d /Library/Filesystems/macfuse.fs ]]; then
-        return 0
-    fi
-    pkg-config --exists fuse3 2>/dev/null || pkg-config --exists fuse 2>/dev/null
+    case "$(uname -s)" in
+        Darwin) [[ -d /Library/Filesystems/macfuse.fs ]] ;;
+        Linux)  command -v fusermount3 >/dev/null 2>&1 || command -v fusermount >/dev/null 2>&1 ;;
+        *)      pkg-config --exists fuse3 2>/dev/null || pkg-config --exists fuse 2>/dev/null ;;
+    esac
 }
 
 # True when FUSE was requested but no native lib is installed to build it.
@@ -213,8 +215,8 @@ cmd_run() {
     done
 
     if fuse_requested_but_missing; then
-        echo -e "${RED}--fuse requested but no macFUSE/libfuse found${NC}"
-        echo "  install macFUSE (macOS) or libfuse3-dev (Linux), or drop --fuse"
+        echo -e "${RED}--fuse requested but FUSE is not installed${NC}"
+        echo "  install macFUSE (macOS) or fuse3 (Linux), or drop --fuse"
         exit 1
     fi
 

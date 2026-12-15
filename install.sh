@@ -37,7 +37,7 @@ while [ $# -gt 0 ]; do
       echo ""
       echo "Options:"
       echo "  --version VERSION  Install a specific version (default: latest)"
-      echo "  --fuse             Install FUSE variant (needs macFUSE / libfuse3)"
+      echo "  --fuse             Install FUSE variant (needs macFUSE / fuse3)"
       echo "  --no-fuse          Install without FUSE support (skip prompt)"
       echo ""
       echo "Environment:"
@@ -101,7 +101,12 @@ if [ "$FUSE" = "yes" ]; then
 elif [ -z "$FUSE" ] && fuse_supported; then
   # No flag provided and platform supports FUSE — prompt if interactive
   if [ -t 0 ] && [ -t 1 ]; then
-    printf "FUSE mount support is available for your platform (requires macFUSE / libfuse3).\n"
+    if [ "$OS" = "darwin" ]; then
+      FUSE_REQ="macFUSE"
+    else
+      FUSE_REQ="fuse3"
+    fi
+    printf "FUSE mount support is available for your platform (requires %s).\n" "$FUSE_REQ"
     printf "Install FUSE variant? [y/N] "
     read -r answer
     case "$answer" in
@@ -169,7 +174,11 @@ mv "${TMPDIR}/zim" "${INSTALL_DIR}/zim"
 
 echo "Installed zim to ${INSTALL_DIR}/zim"
 if [ "$FUSE" = "yes" ]; then
-  echo "  (FUSE variant — requires macFUSE: https://osxfuse.github.io/)"
+  if [ "$OS" = "darwin" ]; then
+    echo "  (FUSE variant — requires macFUSE: https://macfuse.github.io/)"
+  else
+    echo "  (FUSE variant — requires fuse3, e.g. sudo apt install fuse3)"
+  fi
 fi
 
 # Check PATH

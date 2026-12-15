@@ -10,7 +10,7 @@ Prebuilt binaries:
 | Platform | Standard | FUSE mounts |
 |----------|----------|-------------|
 | macOS (Apple Silicon) | ✓ | ✓ (requires [macFUSE](https://macfuse.github.io/)) |
-| Linux (x86_64) | ✓ | ✓ (requires libfuse3) |
+| Linux (x86_64) | ✓ | ✓ (requires fuse3) |
 
 Anything else (Linux ARM, Intel Macs, WSL2): build from source below.
 
@@ -52,7 +52,7 @@ Needs a Rust toolchain ([rustup.rs](https://rustup.rs)) and a C compiler
 ```bash
 cargo install --locked zim-cli --features hub
 
-# with FUSE support too (needs libfuse3 / macFUSE headers)
+# with FUSE support too (needs macFUSE on macOS; pure Rust on Linux, fuse3 at runtime)
 cargo install --locked zim-cli --features hub,fuse
 ```
 

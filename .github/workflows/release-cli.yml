@@ -42,14 +42,14 @@ jobs:
             artifact: zim-darwin-arm64-fuse
 
           - name: Linux x86_64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             fuse: false
             features: "--features hub"
             artifact: zim-linux-x64
 
           - name: Linux x86_64 (FUSE)
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             fuse: true
             features: "--features hub,fuse"
@@ -66,12 +66,6 @@ jobs:
       - name: Install macFUSE
         if: matrix.fuse && startsWith(matrix.runner, 'macos')
         run: brew install --cask macfuse
-
-      - name: Install Linux FUSE dependencies
-        if: matrix.fuse && startsWith(matrix.runner, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libfuse3-dev
 
       - name: Cache cargo registry
         uses: actions/cache@v4
@@ -91,6 +85,21 @@ jobs:
 
       - name: Build release binary
         run: cargo build --release --package zim-cli --target ${{ matrix.target }} ${{ matrix.features }}
+
+      - name: Verify Linux binary on Ubuntu 24.04
+        if: startsWith(matrix.runner, 'ubuntu')
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}/target/${{ matrix.target }}/release/zim:/usr/local/bin/zim:ro" \
+            ubuntu:24.04 sh -eu -c '
+              ldd /usr/local/bin/zim
+              if ldd /usr/local/bin/zim | grep -E "not found|libfuse"; then
+                echo "Unexpected shared library dependency in zim binary" >&2
+                exit 1
+              fi
+              /usr/local/bin/zim --help >/dev/null
+              /usr/local/bin/zim version
+            '
 
       - name: Get version
         id: version
@@ -175,7 +184,7 @@ jobs:
             | macOS (Apple Silicon) | `zim-darwin-arm64-${{ steps.version.outputs.version }}` | No |
             | macOS (Apple Silicon + FUSE) | `zim-darwin-arm64-fuse-${{ steps.version.outputs.version }}` | Yes (requires [macFUSE](https://macfuse.github.io/)) |
             | Linux (x86_64) | `zim-linux-x64-${{ steps.version.outputs.version }}` | No |
-            | Linux (x86_64 + FUSE) | `zim-linux-x64-fuse-${{ steps.version.outputs.version }}` | Yes (requires libfuse3) |
+            | Linux (x86_64 + FUSE) | `zim-linux-x64-fuse-${{ steps.version.outputs.version }}` | Yes (requires fuse3) |
 
             ### Desktop app
 

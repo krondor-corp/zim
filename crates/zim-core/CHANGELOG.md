@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1](https://github.com/krondor-corp/zim/compare/zim-core-v0.4.0...zim-core-v0.4.1) - 2026-12-15
+
+### Added
+
+- web app wizard to share existing vaults with a newly enrolled device (KRO-355) ([#103](https://github.com/krondor-corp/zim/pull/103))
+
 ## [0.4.0](https://github.com/krondor-corp/zim/compare/zim-core-v0.3.1...zim-core-v0.4.0) - 2026-12-10
 
 ### Added

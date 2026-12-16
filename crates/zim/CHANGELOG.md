@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/krondor-corp/zim/compare/zim-v0.2.0...zim-v0.2.1) - 2026-12-15
+
+### Fixed
+
+- *(fuse)* pure-Rust Linux FUSE backend and Ubuntu 24.04 compatibility (KRO-368) ([#105](https://github.com/krondor-corp/zim/pull/105))
+
 ## [0.2.0](https://github.com/krondor-corp/zim/compare/zim-v0.1.5...zim-v0.2.0) - 2026-12-10
 
 ### Added

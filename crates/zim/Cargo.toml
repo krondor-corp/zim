@@ -1,6 +1,6 @@
 [package]
 name = "zim-cli"
-version = "0.2.0"
+version = "0.2.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -30,11 +30,11 @@ fuse = ["dep:fuser", "dep:moka", "dep:libc"]
 hub = []
 
 [dependencies]
-zim-api = { path = "../zim-api", version = "0.4.0", features = ["hub"] }
-zim-core = { path = "../zim-core", version = "0.4.0" }
+zim-api = { path = "../zim-api", version = "0.4.1", features = ["hub"] }
+zim-core = { path = "../zim-core", version = "0.4.1" }
 zim-crypto = { path = "../zim-crypto", version = "0.2.0" }
 zim-did = { path = "../zim-did", version = "0.2.0" }
-zim-peer = { path = "../zim-peer", version = "0.2.0" }
+zim-peer = { path = "../zim-peer", version = "0.2.1" }
 # FUSE deps (feature `fuse`) — see src/fuse/.
 # - default-features = false: on Linux, fuser uses its pure-Rust /dev/fuse +
 #   fusermount3 backend so the binary has no libfuse3.so.* link dependency and

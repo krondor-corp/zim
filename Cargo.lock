@@ -7029,7 +7029,7 @@ dependencies = [
 
 [[package]]
 name = "zim-api"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7051,7 +7051,7 @@ dependencies = [
 
 [[package]]
 name = "zim-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7094,7 +7094,7 @@ dependencies = [
 
 [[package]]
 name = "zim-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7276,7 +7276,7 @@ dependencies = [
 
 [[package]]
 name = "zim-peer"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-trait",

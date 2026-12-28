@@ -168,9 +168,11 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: zim v${{ steps.version.outputs.version }}
-          make_latest: true
+          # ready.yml makes it the latest once all of it is there. Until
+          # then neither `zim update` nor install.sh takes it.
+          make_latest: false
           draft: false
-          prerelease: false
+          prerelease: true
           files: |
             artifacts/zim-*/zim-*
             checksums.txt

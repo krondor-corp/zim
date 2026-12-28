@@ -1,10 +1,12 @@
 //! `zim update` — self-update from GitHub releases.
 //!
-//! Queries the repo's releases for the newest `zim-v*` tag, compares it
-//! against the running version, downloads the platform artifact
-//! (`zim-{darwin-arm64|linux-x64}[-fuse]-<version>`, matching what
-//! `.github/workflows/release-cli.yml` uploads), and atomically replaces
-//! the current executable. If the daemon is installed as a system
+//! Queries the repo's releases for the newest `zim-v*` tag that isn't a
+//! prerelease (`.github/workflows/ready.yml` ends that once everything of
+//! the version is there), compares it against the running version, downloads
+//! the platform artifact (`zim-{darwin-arm64|linux-x64}[-fuse]-<version>`,
+//! matching what `.github/workflows/release-cli.yml` uploads), checks it
+//! against the release's `checksums.txt`, and atomically replaces the
+//! current executable. If the daemon is installed as a system
 //! service (`zim daemon service install`), it is restarted afterwards so
 //! the running daemon picks up the new binary — a CLI newer than its
 //! daemon is a version-skew bug waiting to happen.
@@ -15,6 +17,7 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use clap::Args;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::cli::op::Op;
 use crate::cli::ui;
@@ -22,6 +25,7 @@ use crate::version::parse_semver;
 
 const REPO: &str = "krondor-corp/zim";
 const TAG_PREFIX: &str = "zim-v";
+const CHECKSUMS: &str = "checksums.txt";
 
 #[derive(Args, Debug, Clone)]
 pub struct Update {
@@ -47,6 +51,8 @@ pub enum UpdateError {
     NoAsset(String),
     #[error("download: {0}")]
     Download(String),
+    #[error("`{0}` isn't what the release's checksums say it is; nothing was installed")]
+    Checksum(String),
     #[error("install: {0}")]
     Install(String),
     #[error("binary updated, but the daemon service restart failed: {0}")]
@@ -56,6 +62,7 @@ pub enum UpdateError {
 #[derive(Debug, Deserialize)]
 struct Release {
     tag_name: String,
+    prerelease: bool,
     assets: Vec<Asset>,
 }
 
@@ -102,10 +109,45 @@ async fn latest_release(http: &reqwest::Client) -> Result<Option<Release>, Updat
         .json()
         .await
         .map_err(|e| UpdateError::Lookup(e.to_string()))?;
-    Ok(releases
+    Ok(newest(releases))
+}
+
+fn newest(releases: Vec<Release>) -> Option<Release> {
+    releases
         .into_iter()
-        .filter(|r| r.tag_name.starts_with(TAG_PREFIX))
-        .max_by_key(|r| parse_semver(r.tag_name.trim_start_matches(TAG_PREFIX))))
+        .filter(|r| r.tag_name.starts_with(TAG_PREFIX) && !r.prerelease)
+        .max_by_key(|r| parse_semver(r.tag_name.trim_start_matches(TAG_PREFIX)))
+}
+
+async fn download(
+    http: &reqwest::Client,
+    release: &Release,
+    name: &str,
+) -> Result<Vec<u8>, UpdateError> {
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == name)
+        .ok_or_else(|| UpdateError::NoAsset(name.to_string()))?;
+    let failed = |e: reqwest::Error| UpdateError::Download(e.to_string());
+    let response = http
+        .get(&asset.browser_download_url)
+        .header("User-Agent", "zim-update")
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(failed)?;
+    Ok(response.bytes().await.map_err(failed)?.to_vec())
+}
+
+/// Whether `bytes` are the file that `sha256sum` listed as `name`, in
+/// whatever directory it was then.
+fn matches_checksums(checksums: &str, name: &str, bytes: &[u8]) -> bool {
+    let is = hex::encode(Sha256::digest(bytes));
+    checksums
+        .lines()
+        .filter_map(|line| line.split_once(char::is_whitespace))
+        .any(|(sum, path)| path.trim().rsplit('/').next() == Some(name) && sum == is)
 }
 
 /// Restart the installed daemon service, if there is one. `Ok(false)`
@@ -170,29 +212,18 @@ impl Op for Update {
                 std::env::consts::ARCH
             ))
         })?;
-        let asset = release
-            .assets
-            .iter()
-            .find(|a| a.name == wanted)
-            .ok_or(UpdateError::NoAsset(wanted))?;
+        let checksums = download(&http, &release, CHECKSUMS).await?;
+        let bytes = download(&http, &release, &wanted).await?;
+        if !matches_checksums(&String::from_utf8_lossy(&checksums), &wanted, &bytes) {
+            return Err(UpdateError::Checksum(wanted));
+        }
 
-        // Download beside the current binary so the final rename is
+        // Written beside the current binary so the final rename is
         // atomic (same filesystem), then swap it in. On unix, renaming
         // over a running executable is fine — the old inode lives on
         // until the process exits.
         let exe = std::env::current_exe().map_err(|e| UpdateError::Install(e.to_string()))?;
         let staging: PathBuf = exe.with_extension("update-staging");
-        let bytes = http
-            .get(&asset.browser_download_url)
-            .header("User-Agent", "zim-update")
-            .send()
-            .await
-            .map_err(|e| UpdateError::Download(e.to_string()))?
-            .error_for_status()
-            .map_err(|e| UpdateError::Download(e.to_string()))?
-            .bytes()
-            .await
-            .map_err(|e| UpdateError::Download(e.to_string()))?;
         std::fs::write(&staging, &bytes).map_err(|e| UpdateError::Install(e.to_string()))?;
         #[cfg(unix)]
         {
@@ -263,6 +294,45 @@ mod tests {
         assert!(parse_semver("1.0.0") > parse_semver("0.9.9"));
         assert_eq!(parse_semver("0.1.0"), parse_semver("v0.1.0"));
         assert!(parse_semver("nonsense").is_none());
+    }
+
+    fn release(tag: &str, prerelease: bool) -> Release {
+        Release {
+            tag_name: tag.into(),
+            prerelease,
+            assets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_release_that_isnt_ready_is_passed_over() {
+        let releases = vec![
+            release("zim-v0.3.0", true),
+            release("zim-ios-v9.0.0", false),
+            release("zim-v0.2.9", false),
+            release("zim-v0.2.10", false),
+        ];
+        assert_eq!(newest(releases).unwrap().tag_name, "zim-v0.2.10");
+        assert!(newest(vec![release("zim-v0.3.0", true)]).is_none());
+    }
+
+    #[test]
+    fn only_the_file_that_was_listed_passes() {
+        // As release-cli.yml writes them; the sum is of "zim".
+        let sum = hex::encode(Sha256::digest(b"zim"));
+        let list = format!(
+            "{}  ./zim-linux-x64-fuse/zim-linux-x64-fuse-0.2.1\n{sum}  ./zim-linux-x64/zim-linux-x64-0.2.1\n",
+            "0".repeat(64)
+        );
+        assert!(matches_checksums(&list, "zim-linux-x64-0.2.1", b"zim"));
+        assert!(!matches_checksums(&list, "zim-linux-x64-0.2.1", b"zin"));
+        assert!(!matches_checksums(
+            &list,
+            "zim-linux-x64-fuse-0.2.1",
+            b"zim"
+        ));
+        assert!(!matches_checksums(&list, "zim-linux-x64-0.2.2", b"zim"));
+        assert!(!matches_checksums("", "zim-linux-x64-0.2.1", b"zim"));
     }
 
     #[test]

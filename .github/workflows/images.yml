@@ -2,8 +2,9 @@
 # embedded SPA) to ghcr.io/krondor-corp/zim-hub.
 #
 # Tags: `latest` on main, the version on `zim-v*` release tags, and the
-# commit sha always. Deployment stays manual (zim-iac pulls by tag with
-# `kamal deploy --skip-push`); this workflow only publishes.
+# commit sha always. This workflow only publishes. ready.yml moves the tag
+# `ready` to a release once all of it is there, and the hub's server deploys
+# what has that tag (krondor-corp/krondor-server-iac).
 #
 # NOTE: the first push creates the package as private — flip
 # ghcr.io/krondor-corp/zim-hub to public once in the GitHub package
@@ -64,32 +65,9 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           # Kamal refuses to run images without a `service` label matching
-          # its service name (zim-iac deploys with --skip-push).
+          # its service name (the server's repo deploys with --skip-push).
           labels: |
             ${{ steps.meta.outputs.labels }}
             service=${{ matrix.name }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
-
-      # Hand the new main image to krondor-corp/zim-iac, which pins it on
-      # its main and deploys it (hub-image.yml there). Tags and manual runs
-      # don't dispatch. ZIM_IAC_DISPATCH_TOKEN is a fine-grained PAT with
-      # Contents read/write on zim-iac only. A failed dispatch warns; the
-      # image is already pushed.
-      - name: Ask zim-iac to deploy this image
-        if: matrix.name == 'zim-hub' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ secrets.ZIM_IAC_DISPATCH_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::ZIM_IAC_DISPATCH_TOKEN not set; not asking zim-iac to deploy"
-            exit 0
-          fi
-          if gh api repos/krondor-corp/zim-iac/dispatches \
-            -f event_type=zim-hub-image \
-            -f "client_payload[version]=sha-${GITHUB_SHA::7}" \
-            -f "client_payload[commit]=$GITHUB_SHA"; then
-            echo "asked zim-iac to deploy zim-hub:sha-${GITHUB_SHA::7}"
-          else
-            echo "::warning::could not dispatch to zim-iac; deploy by hand: zim-iac Actions → Hub image → sha-${GITHUB_SHA::7}"
-          fi

@@ -74,6 +74,8 @@ zim update --check   # report what's available
 zim update           # download, swap the binary, restart the daemon service if installed
 ```
 
+What it downloads is checked against the release's `checksums.txt`, and nothing is replaced if it doesn't match.
+
 ## Run the daemon as a service
 
 The daemon manages its own OS service registration — no unit files to write:

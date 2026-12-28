@@ -1,0 +1,68 @@
+# A release is ready once all of it is there: CI passed on its commit, the hub
+# image is up, and every binary and desktop app is attached. Only then is it
+# made the latest release, which `zim update` and install.sh take, and is the
+# image tag `ready` moved to it, which the hub's server follows. So a build
+# that failed holds back the whole version: re-run its job, and this runs again.
+
+name: Ready
+
+on:
+  workflow_run:
+    workflows: [CI, Hub Image, Release CLI, Release Desktop]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: ready
+
+jobs:
+  ready:
+    name: Ready
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/zim-hub
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: See whether the newest release has everything
+        run: |
+          not_yet() { echo "Not ready: $1" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
+
+          tag=$(gh release list --limit 50 --json tagName --jq '.[].tagName' |
+            grep '^zim-v' | sort -V | tail -1) || not_yet "there is no release"
+          version=${tag#zim-v}
+
+          gh release view "$tag" --json assets --jq '.assets[].name' > assets
+          for name in checksums.txt \
+            "zim-darwin-arm64-$version" "zim-darwin-arm64-fuse-$version" \
+            "zim-linux-x64-$version" "zim-linux-x64-fuse-$version" \
+            "zim_${version}_aarch64.dmg" "zim_${version}_amd64.deb" \
+            zim-desktop_aarch64.dmg zim-desktop_amd64.deb; do
+            grep -qFx "$name" assets || not_yet "$tag lacks $name"
+          done
+
+          commit=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+          passed=$(gh run list --workflow ci.yml --commit "$commit" \
+            --status success --json databaseId --jq length)
+          [ "$passed" -gt 0 ] || not_yet "CI hasn't passed on $tag ($commit)"
+
+          docker buildx imagetools inspect "$IMAGE:$version" > /dev/null 2>&1 ||
+            not_yet "there is no $IMAGE:$version"
+
+          # The hub first: it is what the devices talk to.
+          docker buildx imagetools create --tag "$IMAGE:ready" "$IMAGE:$version"
+          gh release edit "$tag" --prerelease=false --latest
+          echo "Ready: $tag ($commit)" >> "$GITHUB_STEP_SUMMARY"

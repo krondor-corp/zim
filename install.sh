@@ -127,7 +127,8 @@ fi
 # Resolve version
 if [ -z "$VERSION" ]; then
   echo "Fetching latest version..."
-  VERSION=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases" \
+  # The latest is never a prerelease: one that isn't complete yet.
+  VERSION=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
     | grep -o '"tag_name": *"zim-v[^"]*"' \
     | head -1 \
     | sed 's/.*"zim-v\([^"]*\)".*/\1/')

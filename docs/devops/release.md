@@ -49,6 +49,11 @@ This is the recommended approach:
    - Go to Actions → "Create Release PR" → "Run workflow"
    - Useful if the automatic workflow didn't trigger
 
+5. **It becomes the latest release by itself**, once it is ready
+   - `release-cli.yml` makes it a prerelease, which `zim update` and `install.sh` pass over
+   - `ready.yml` ends that once CI passed on its commit, the hub image is up, and every binary, the `.dmg` and the `.deb` are attached. It moves the hub image's tag `ready` to it as well, which the hub's server deploys
+   - A build that failed holds back the whole version: `gh run rerun <run> --failed`, and `ready.yml` looks again when that ends. Its last run says what is missing
+
 ### Manual Release (Alternative)
 
 If you prefer to release manually from the command line:

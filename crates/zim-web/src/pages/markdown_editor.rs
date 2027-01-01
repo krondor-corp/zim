@@ -16,7 +16,9 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
-use crate::markdown::{is_edit, join_frontmatter, split_frontmatter, with_fence_eol, Frontmatter};
+use crate::markdown::{
+    is_edit, join_frontmatter, split_frontmatter, typed_frontmatter, Frontmatter,
+};
 
 use crate::pages::vault_editor::EditorProps;
 
@@ -184,7 +186,7 @@ pub fn markdown_editor(props: &EditorProps) -> Html {
                 let Some((open, yaml, _)) = n.frontmatter.as_mut() else {
                     return;
                 };
-                *yaml = with_fence_eol(open, &el.value());
+                *yaml = typed_frontmatter(open, &el.value());
                 n.text()
             };
             on_change.emit(text);

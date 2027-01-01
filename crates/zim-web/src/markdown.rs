@@ -64,6 +64,18 @@ pub fn join_frontmatter(frontmatter: Option<Frontmatter<'_>>, body: &str) -> Str
     }
 }
 
+/// The YAML as typed into the frontmatter textarea, ready to sit between the
+/// fences: non-empty YAML always ends in a line ending, so the closing `---`
+/// stays on its own line even when the last newline was deleted (or typed
+/// into empty frontmatter); endings match the fences (`with_fence_eol`).
+pub fn typed_frontmatter(open: &str, typed: &str) -> String {
+    if typed.is_empty() || typed.ends_with('\n') {
+        with_fence_eol(open, typed)
+    } else {
+        with_fence_eol(open, &format!("{typed}\n"))
+    }
+}
+
 /// A textarea hands back `\n` line endings whatever it was given: restore
 /// `\r\n` when the note's fences use it, so an edit doesn't mix endings.
 pub fn with_fence_eol(open: &str, typed: &str) -> String {
@@ -184,5 +196,43 @@ mod tests {
             join_frontmatter(Some(fm), body),
             "---\ntitle: Done\n---\n* a\n"
         );
+    }
+
+    #[test]
+    fn erin_deletes_the_last_newline_and_the_closing_fence_stays_on_its_own_line() {
+        let (fm, body) = split_frontmatter("---\ntitle: Plan\n---\nbody\n");
+        let fm = fm.expect("frontmatter");
+        let yaml = typed_frontmatter(fm.open, "title: Plan");
+        let fm = Frontmatter { yaml: &yaml, ..fm };
+        assert_eq!(
+            join_frontmatter(Some(fm), body),
+            "---\ntitle: Plan\n---\nbody\n"
+        );
+        // On a CRLF note the added ending is `\r\n`.
+        assert_eq!(
+            typed_frontmatter("---\r\n", "a: 1\nb: 2"),
+            "a: 1\r\nb: 2\r\n"
+        );
+    }
+
+    #[test]
+    fn erin_types_into_empty_frontmatter_and_the_fence_survives() {
+        let (fm, body) = split_frontmatter("---\n---\nbody\n");
+        let fm = fm.expect("frontmatter");
+        let yaml = typed_frontmatter(fm.open, "tags: [x]");
+        let fm = Frontmatter { yaml: &yaml, ..fm };
+        assert_eq!(
+            join_frontmatter(Some(fm), body),
+            "---\ntags: [x]\n---\nbody\n"
+        );
+    }
+
+    #[test]
+    fn erin_clears_her_yaml_and_gets_empty_frontmatter() {
+        let (fm, body) = split_frontmatter("---\ntitle: Plan\n---\nbody\n");
+        let fm = fm.expect("frontmatter");
+        let yaml = typed_frontmatter(fm.open, "");
+        let fm = Frontmatter { yaml: &yaml, ..fm };
+        assert_eq!(join_frontmatter(Some(fm), body), "---\n---\nbody\n");
     }
 }

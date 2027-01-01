@@ -5,23 +5,31 @@
 //! wasm app is only served to users who already have a session.
 //! [`device`] approves a daemon's `zim hub login` the same way.
 //!
-//! Three extractors layered by access level:
+//! Extractors layered by access level:
 //!
 //! - [`OptionalUser`] — never rejects. Reads the session cookie if
 //!   present and looks up the matching DB row.
 //! - [`RequireUser`] — handler runs only for authorized (or admin)
 //!   users. Anonymous → redirect to login (401 for non-HTML).
 //!   Authenticated-but-pending → redirect to `/auth/pending`.
+//! - [`RequireBootstrap`] — [`RequireUser`] that also takes a
+//!   [`bootstrap`] token. Only on the routes that set up a web key.
 //! - [`RequireAdmin`] — `is_admin` only. Anonymous → login,
 //!   non-admin signed-in → 403.
+//!
+//! Only [`RequireBootstrap`] accepts a bootstrap token; every other
+//! extractor treats one as no credential at all (401).
 //!
 //! Session cookies are HS256 JWTs. Email is the load-bearing claim;
 //! the user row is looked up fresh on every gated request so role
 //! changes take effect immediately.
 
+pub mod bootstrap;
 #[cfg(feature = "dev-login")]
 pub mod dev;
 pub mod device;
+#[cfg(test)]
+mod gate_tests;
 pub mod google;
 pub mod login;
 // Both ends of the JWT format (mint + verify) live in `zim_api::hub::jwt`
@@ -108,17 +116,56 @@ impl FromRequestParts<AppState> for RequireUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let Some(user) = resolve_user(parts, state).await else {
-            return Err(unauthorized(parts));
-        };
-        if !user.can_use_app() {
-            return Err(if wants_html(parts) {
-                Redirect::to(PENDING_PATH).into_response()
-            } else {
-                StatusCode::FORBIDDEN.into_response()
-            });
+        let user = resolve_user(parts, state).await;
+        authorized(user)
+            .map(RequireUser)
+            .map_err(|r| r.response(parts))
+    }
+}
+
+/// [`RequireUser`], plus a [`bootstrap`] token: what a web app without a
+/// web key yet may call to create, recover and enroll one. Use it on
+/// those routes only.
+pub struct RequireBootstrap(pub User);
+
+#[async_trait]
+impl FromRequestParts<AppState> for RequireBootstrap {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = resolve(parts, state, Bootstrap::Accepted).await;
+        authorized(user)
+            .map(RequireBootstrap)
+            .map_err(|r| r.response(parts))
+    }
+}
+
+/// The gate [`RequireUser`] and [`RequireBootstrap`] share: signed in,
+/// and authorized (or admin).
+fn authorized(user: Option<User>) -> Result<User, Refusal> {
+    let user = user.ok_or(Refusal::Anonymous)?;
+    if !user.can_use_app() {
+        return Err(Refusal::Pending);
+    }
+    Ok(user)
+}
+
+/// Why [`authorized`] turned a request away.
+enum Refusal {
+    Anonymous,
+    Pending,
+}
+
+impl Refusal {
+    fn response(self, parts: &Parts) -> Response {
+        match self {
+            Refusal::Anonymous => unauthorized(parts),
+            Refusal::Pending if wants_html(parts) => Redirect::to(PENDING_PATH).into_response(),
+            Refusal::Pending => StatusCode::FORBIDDEN.into_response(),
         }
-        Ok(RequireUser(user))
     }
 }
 
@@ -142,16 +189,7 @@ impl FromRequestParts<AppState> for RequireOnboardedUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let Some(user) = resolve_user(parts, state).await else {
-            return Err(unauthorized(parts));
-        };
-        if !user.can_use_app() {
-            return Err(if wants_html(parts) {
-                Redirect::to(PENDING_PATH).into_response()
-            } else {
-                StatusCode::FORBIDDEN.into_response()
-            });
-        }
+        let user = authorized(resolve_user(parts, state).await).map_err(|r| r.response(parts))?;
         // Web-key gate — applies to EVERYONE, admins included. You can't
         // use the workspace (create/open vaults needs a browser key) until
         // you've minted one, so a keyless user is bounced to onboarding.
@@ -198,14 +236,36 @@ impl FromRequestParts<AppState> for RequireAdmin {
     }
 }
 
-/// Resolve the requesting user from either an Ed25519 self-signed
-/// JWT bearer (`Authorization: Bearer <jwt>`, daemons) or the
-/// HS256 session cookie (browsers). Bearer wins when both are
-/// present — daemons hitting the API shouldn't accidentally pick
-/// up a stale cookie.
+/// Whether the route takes a [`bootstrap`] token.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bootstrap {
+    Accepted,
+    Refused,
+}
+
+/// The requesting user, for every extractor but [`RequireBootstrap`]:
+/// a bootstrap token counts as no credential.
 async fn resolve_user(parts: &Parts, state: &AppState) -> Option<User> {
+    resolve(parts, state, Bootstrap::Refused).await
+}
+
+/// Resolve the requesting user from a bearer token
+/// (`Authorization: Bearer <jwt>`) or the HS256 session cookie
+/// (browsers). A bearer is either an Ed25519 self-signed web-key JWT
+/// (daemons, web keys) or, where `bootstrap` allows, a [`bootstrap`]
+/// token — told apart by header. Bearer wins when both are present —
+/// daemons hitting the API shouldn't accidentally pick up a stale
+/// cookie.
+async fn resolve(parts: &Parts, state: &AppState, bootstrap: Bootstrap) -> Option<User> {
     if let Some(token) = bearer_token(parts) {
-        return resolve_user_by_jwt(&token, state).await;
+        if !bootstrap::is_bootstrap(&token) {
+            return resolve_user_by_jwt(&token, state).await;
+        }
+        if bootstrap == Bootstrap::Refused {
+            tracing::debug!("bootstrap token refused outside the bootstrap routes");
+            return None;
+        }
+        return resolve_user_by_bootstrap(&token, state).await;
     }
     let claims = extract_claims(parts, &state.auth)?;
     match User::find_by_email(&claims.email, &state.db).await {
@@ -289,6 +349,24 @@ async fn resolve_user_by_jwt(token: &str, state: &AppState) -> Option<User> {
         .await
         .ok()
         .flatten()
+}
+
+/// Verify a [`bootstrap`] token and look up the user it names.
+async fn resolve_user_by_bootstrap(token: &str, state: &AppState) -> Option<User> {
+    let claims = match bootstrap::verify_bootstrap(&state.auth, token) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::debug!("bootstrap token: {e}");
+            return None;
+        }
+    };
+    match User::find_by_id(claims.sub, &state.db).await {
+        Ok(u) => u,
+        Err(e) => {
+            tracing::error!(user = %claims.sub, "user lookup failed: {e}");
+            None
+        }
+    }
 }
 
 fn bearer_token(parts: &Parts) -> Option<String> {

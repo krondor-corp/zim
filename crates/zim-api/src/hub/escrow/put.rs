@@ -23,7 +23,7 @@ pub struct PutEscrowBody {
 }
 
 /// Replies `201` with no body. **Hub route to mirror:**
-/// `PUT /api/v0/escrow` (RequireUser).
+/// `PUT /api/v0/escrow` (RequireBootstrap).
 pub struct PutEscrowRequest(pub PutEscrowBody);
 
 impl ApiRequest for PutEscrowRequest {

@@ -8,8 +8,9 @@
 //!   `challenge_bytes || pubkey_bytes` against the claimed pubkey,
 //!   insert a `user_peers` row, consume the challenge.
 //!
-//! Both gated by [`RequireUser`] — daemon enrollment later uses the
-//! same surface via a session token rather than a cookie.
+//! Both gated by [`RequireBootstrap`], so a web app that holds only a
+//! bootstrap token can enroll its first web key. The roster and
+//! removal stay on [`RequireUser`].
 //!
 //! The paste-pubkey form that used to live at `/app/devices/add` is
 //! gone: typing a hex pubkey doesn't prove possession and let
@@ -23,7 +24,7 @@ use axum::{Json, Router};
 
 use crate::database::models::{EnrollChallenge, PeerKind, UserPeer, UserPeerListItem};
 use crate::http::api::body::{ApiJson, KeyPath};
-use crate::http::auth::RequireUser;
+use crate::http::auth::{RequireBootstrap, RequireUser};
 use crate::state::AppState;
 
 pub fn router(state: AppState) -> Router<AppState> {
@@ -105,7 +106,7 @@ async fn remove(
 
 async fn enroll_challenge(
     State(state): State<AppState>,
-    RequireUser(user): RequireUser,
+    RequireBootstrap(user): RequireBootstrap,
 ) -> Response {
     match EnrollChallenge::create(user.id(), &state.db).await {
         Ok(c) => match chrono::DateTime::parse_from_rfc3339(c.expires_at()) {
@@ -128,7 +129,7 @@ async fn enroll_challenge(
 
 async fn self_enroll(
     State(state): State<AppState>,
-    RequireUser(user): RequireUser,
+    RequireBootstrap(user): RequireBootstrap,
     ApiJson(body): ApiJson<SelfEnrollBody>,
 ) -> Response {
     // 1–2. The key and the kind arrive typed: `ApiJson` has already

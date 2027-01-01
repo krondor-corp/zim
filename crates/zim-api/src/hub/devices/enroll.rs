@@ -10,7 +10,7 @@ use crate::ApiRequest;
 
 /// The JSON body. The caller first asks the hub for a challenge
 /// (`GET /api/v0/devices/enroll-challenge`), then signs it. **Hub route
-/// to mirror:** `POST /api/v0/devices/self` (RequireUser).
+/// to mirror:** `POST /api/v0/devices/self` (RequireBootstrap).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SelfEnrollBody {
     /// The key being enrolled (64-char lowercase hex on the wire).
@@ -33,7 +33,7 @@ pub struct SelfEnrollBody {
 
 /// Replies `201` (or `200` when the key was already this user's) with
 /// no body. **Hub route to mirror:** `POST /api/v0/devices/self`
-/// (RequireUser).
+/// (RequireBootstrap).
 pub struct SelfEnrollRequest(pub SelfEnrollBody);
 
 impl ApiRequest for SelfEnrollRequest {

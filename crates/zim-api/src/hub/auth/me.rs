@@ -23,7 +23,7 @@ pub struct Me {
     pub has_web_key: bool,
 }
 
-/// **Hub route to mirror:** `GET /api/v0/me` (RequireUser,
+/// **Hub route to mirror:** `GET /api/v0/me` (RequireBootstrap,
 /// pre-onboarding — a keyless user can still fetch it to mint their
 /// web key).
 pub struct MeRequest;

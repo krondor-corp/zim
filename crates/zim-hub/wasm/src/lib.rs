@@ -2,8 +2,9 @@
 //!
 //! zim-hub serves ciphertext only — bucket secrets never leave the viewer's
 //! browser. This crate is loaded by Datastar pages that need to decrypt
-//! published encrypted content. The viewer's Ed25519 [`PrivateKey`] (when
-//! present) is held in WASM linear memory; JS never sees it.
+//! published encrypted content. The viewer's Ed25519 [`PrivateKey`]s are
+//! held in WASM linear memory, one per hub (the [`keyring`]); JS never sees
+//! them. Every function that uses a key names the hub it is for.
 //!
 //! Identity-vault mode (T-001): `generate_key` / `encrypt_key_blob` /
 //! `unlock_key_blob` provide the client-side enrol / login / re-key flow.
@@ -14,16 +15,12 @@
 //! identity-vault flow, and the script-tag wiring pattern used by zim-hub
 //! templates.
 
-use std::cell::RefCell;
-
 use argon2::{Algorithm, Argon2, Params, Version};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 use zim_crypto::{PrivateKey, Secret};
 
-thread_local! {
-    pub(crate) static SESSION_KEY: RefCell<Option<PrivateKey>> = const { RefCell::new(None) };
-}
+mod keyring;
 
 /// Argon2id parameters per T-001 Decision 4 (OWASP 2024 defaults).
 const ARGON2_M_COST_KIB: u32 = 19_456;
@@ -56,14 +53,29 @@ pub fn init() {
     console_error_panic_hook::set_once();
 }
 
+fn js_err(e: String) -> JsError {
+    JsError::new(&e)
+}
+
+/// Run `f` with the web key for the hub at `hub_base` ("hub … is locked"
+/// when there is none).
+fn with_key<T>(hub_base: &str, f: impl FnOnce(&PrivateKey) -> T) -> Result<T, JsError> {
+    keyring::with_key(hub_base, f).map_err(js_err)
+}
+
+/// Hold `sk` as the web key for the hub at `hub_base`.
+fn load_key(hub_base: &str, sk: PrivateKey) -> Result<(), JsError> {
+    keyring::load(hub_base, sk).map_err(js_err)
+}
+
+/// Load a tab-cached seed (see [`session_seed_hex`]) as the web key for
+/// the hub at `hub_base`.
 #[wasm_bindgen(js_name = loadKeyFromSession)]
-pub fn load_key_from_session(key_bytes: &[u8]) -> Result<(), JsError> {
+pub fn load_key_from_session(hub_base: &str, key_bytes: &[u8]) -> Result<(), JsError> {
     let arr: [u8; 32] = key_bytes
         .try_into()
         .map_err(|_| JsError::new("key_bytes must be exactly 32 bytes"))?;
-    let sk = PrivateKey::from(arr);
-    SESSION_KEY.with(|s| *s.borrow_mut() = Some(sk));
-    Ok(())
+    load_key(hub_base, PrivateKey::from(arr))
 }
 
 #[derive(Deserialize)]
@@ -90,22 +102,17 @@ pub fn decrypt_blob(envelope_json: &str, ciphertext: &[u8]) -> Result<Vec<u8>, J
         .map_err(|e| JsError::new(&format!("decrypt failed: {e}")))
 }
 
+/// Drop the web key for the hub at `hub_base`: that hub is locked again.
 #[wasm_bindgen(js_name = clearKey)]
-pub fn clear_key() {
-    SESSION_KEY.with(|s| *s.borrow_mut() = None);
+pub fn clear_key(hub_base: &str) -> Result<(), JsError> {
+    keyring::clear(hub_base).map_err(js_err)
 }
 
-/// Hex of the session key's public key — lets JS match the right
+/// Hex of the public key of the hub's web key — lets JS match the right
 /// share in a manifest without exporting the secret.
 #[wasm_bindgen(js_name = publicKeyHex)]
-pub fn public_key_hex() -> Result<String, JsError> {
-    SESSION_KEY.with(|cell| {
-        let borrow = cell.borrow();
-        let key = borrow
-            .as_ref()
-            .ok_or_else(|| JsError::new("no session key loaded"))?;
-        Ok(key.public().to_hex())
-    })
+pub fn public_key_hex(hub_base: &str) -> Result<String, JsError> {
+    with_key(hub_base, |key| key.public().to_hex())
 }
 
 // ---------------------------------------------------------------------------
@@ -145,13 +152,14 @@ fn base64url_encode(data: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(data)
 }
 
-/// Sign an EdDSA JWT (compact JWS) using the session key.
+/// Sign an EdDSA JWT (compact JWS) using the web key for the hub at
+/// `hub_base`.
 ///
 /// `claims_json` must be a JSON object containing at least `device_id`
 /// (used as the `kid` in the JWT header). The returned string is the
 /// compact serialization `base64url(header).base64url(payload).base64url(sig)`.
 #[wasm_bindgen(js_name = signJwt)]
-pub fn sign_jwt(claims_json: &str) -> Result<String, JsError> {
+pub fn sign_jwt(hub_base: &str, claims_json: &str) -> Result<String, JsError> {
     let claims: serde_json::Value = serde_json::from_str(claims_json)
         .map_err(|e| JsError::new(&format!("invalid claims JSON: {e}")))?;
     let device_id = claims
@@ -166,13 +174,7 @@ pub fn sign_jwt(claims_json: &str) -> Result<String, JsError> {
     let payload_b64 = base64url_encode(claims_json.as_bytes());
 
     let signing_input = format!("{header_b64}.{payload_b64}");
-    let signature = SESSION_KEY.with(|cell| {
-        let borrow = cell.borrow();
-        let key = borrow
-            .as_ref()
-            .ok_or_else(|| JsError::new("no session key loaded; call unlockKeyBlob first"))?;
-        Ok::<_, JsError>(key.sign(signing_input.as_bytes()))
-    })?;
+    let signature = with_key(hub_base, |key| key.sign(signing_input.as_bytes()))?;
     let sig_b64 = base64url_encode(&signature.to_bytes());
 
     Ok(format!("{header_b64}.{payload_b64}.{sig_b64}"))
@@ -181,10 +183,12 @@ pub fn sign_jwt(claims_json: &str) -> Result<String, JsError> {
 /// Sign a device-approval payload for the push-approval bootstrap flow.
 ///
 /// Produces an ed25519 signature over `pending_id || new_pubkey || expiry`
-/// (big-endian u32 for expiry). The hub verifies this signature against the
+/// (big-endian u32 for expiry), with the web key for the hub at
+/// `hub_base`. The hub verifies this signature against the
 /// approving device's pubkey before promoting the pending device.
 #[wasm_bindgen(js_name = signApproval)]
 pub fn sign_approval(
+    hub_base: &str,
     pending_id: &str,
     new_pubkey: &[u8],
     expiry_unix: u32,
@@ -194,33 +198,24 @@ pub fn sign_approval(
     msg.extend_from_slice(new_pubkey);
     msg.extend_from_slice(&expiry_unix.to_be_bytes());
 
-    SESSION_KEY.with(|cell| {
-        let borrow = cell.borrow();
-        let key = borrow
-            .as_ref()
-            .ok_or_else(|| JsError::new("no session key loaded; call unlockKeyBlob first"))?;
-        Ok(key.sign(&msg).to_bytes().to_vec())
-    })
+    with_key(hub_base, |key| key.sign(&msg).to_bytes().to_vec())
 }
 
-/// The loaded session key's enrolment as the account's web key: the
+/// The enrolment of the hub's loaded key as the account's web key: the
 /// body the hub's `/api/v0/devices/self` endpoint verifies. The
 /// possession proof signs `challenge_bytes || session_pubkey_bytes`;
 /// `challenge` is the hub-issued hex challenge. The key's signed X-Wing
 /// public key rides along so others can seal vault shares to it.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn session_web_enrollment(
+    hub_base: &str,
     challenge: String,
 ) -> Result<zim_api::hub::SelfEnrollBody, JsError> {
     let mut msg = hex::decode(&challenge)
         .map_err(|e| JsError::new(&format!("invalid challenge hex: {e}")))?;
-    SESSION_KEY.with(|cell| {
-        let borrow = cell.borrow();
-        let key = borrow
-            .as_ref()
-            .ok_or_else(|| JsError::new("no session key loaded; call generateKey first"))?;
+    with_key(hub_base, |key| {
         msg.extend_from_slice(&key.public().to_bytes());
-        Ok(zim_api::hub::SelfEnrollBody {
+        zim_api::hub::SelfEnrollBody {
             pubkey: key.public(),
             // The web key is the account's master identity: no label.
             label: String::new(),
@@ -228,38 +223,32 @@ pub(crate) fn session_web_enrollment(
             signature: key.sign(&msg),
             challenge,
             kem_key: key.signed_kem_key(),
-        })
+        }
     })
 }
 
-/// Hex of the loaded session key's 32-byte seed, for caching in the tab's
+/// Hex of the 32-byte seed of the hub's web key, for caching in the tab's
 /// `sessionStorage` so navigation doesn't re-prompt for the passphrase.
 /// Only the *encrypted* blob is persisted at rest (see [`encrypt_key_blob`]);
 /// this value lives solely in tab-scoped memory and is re-loadable via
 /// [`load_key_from_session`].
 #[wasm_bindgen(js_name = sessionSeedHex)]
-pub fn session_seed_hex() -> Result<String, JsError> {
-    SESSION_KEY.with(|cell| {
-        let borrow = cell.borrow();
-        let key = borrow
-            .as_ref()
-            .ok_or_else(|| JsError::new("no session key loaded"))?;
-        Ok(hex::encode(key.to_bytes()))
-    })
+pub fn session_seed_hex(hub_base: &str) -> Result<String, JsError> {
+    with_key(hub_base, |key| hex::encode(key.to_bytes()))
 }
 
 // ---------------------------------------------------------------------------
 // Identity vault (T-001 / T-001b)
 // ---------------------------------------------------------------------------
 
-/// Generate a fresh viewer keypair, store the secret in the session, return
-/// the public key bytes for hub-side enrolment.
+/// Generate a fresh viewer keypair, hold the secret as the web key for the
+/// hub at `hub_base`, return the public key bytes for hub-side enrolment.
 #[wasm_bindgen(js_name = generateKey)]
-pub fn generate_key() -> Vec<u8> {
+pub fn generate_key(hub_base: &str) -> Result<Vec<u8>, JsError> {
     let sk = PrivateKey::generate();
     let pk_bytes = sk.public().to_bytes().to_vec();
-    SESSION_KEY.with(|s| *s.borrow_mut() = Some(sk));
-    pk_bytes
+    load_key(hub_base, sk)?;
+    Ok(pk_bytes)
 }
 
 /// Result of [`encrypt_key_blob`]. Holds the values the hub needs to persist
@@ -289,25 +278,21 @@ impl KeyBlob {
     }
 }
 
-/// Encrypt the currently-loaded session key with a password-derived KEK and
-/// return the artefacts the hub needs to store (`encrypted_blob`, `salt`,
-/// `public_key`). The session key remains loaded.
+/// Encrypt the web key for the hub at `hub_base` with a password-derived KEK
+/// and return the artefacts the hub needs to store (`encrypted_blob`, `salt`,
+/// `public_key`). The key remains loaded.
 ///
-/// Errors if no session key is loaded (call [`generate_key`] or
+/// Errors if the hub is locked (call [`generate_key`] or
 /// [`unlock_key_blob`] first) or if randomness / KDF / AEAD fail.
 #[wasm_bindgen(js_name = encryptKeyBlob)]
-pub fn encrypt_key_blob(password: &str) -> Result<KeyBlob, JsError> {
+pub fn encrypt_key_blob(hub_base: &str, password: &str) -> Result<KeyBlob, JsError> {
     let mut salt = [0u8; SALT_LEN];
     getrandom::fill(&mut salt).map_err(|e| JsError::new(&format!("rng: {e}")))?;
 
     let kek_secret = derive_kek(password, &salt)?;
 
-    let (secret_bytes, public_key) = SESSION_KEY.with(|cell| {
-        let borrow = cell.borrow();
-        let key = borrow.as_ref().ok_or_else(|| {
-            JsError::new("no session key loaded; call generateKey or unlockKeyBlob first")
-        })?;
-        Ok::<_, JsError>((key.to_bytes().to_vec(), key.public().to_bytes().to_vec()))
+    let (secret_bytes, public_key) = with_key(hub_base, |key| {
+        (key.to_bytes().to_vec(), key.public().to_bytes().to_vec())
     })?;
 
     let encrypted_blob = kek_secret
@@ -322,12 +307,18 @@ pub fn encrypt_key_blob(password: &str) -> Result<KeyBlob, JsError> {
 }
 
 /// Unlock a stored identity-vault blob with the viewer's password. On
-/// success the recovered Ed25519 secret is loaded into the session.
+/// success the recovered Ed25519 secret is held as the web key for the hub
+/// at `hub_base`.
 ///
 /// Errors on wrong password (AEAD auth-tag mismatch), malformed blob, or
 /// KDF/length issues.
 #[wasm_bindgen(js_name = unlockKeyBlob)]
-pub fn unlock_key_blob(blob: &[u8], salt: &[u8], password: &str) -> Result<(), JsError> {
+pub fn unlock_key_blob(
+    hub_base: &str,
+    blob: &[u8],
+    salt: &[u8],
+    password: &str,
+) -> Result<(), JsError> {
     let kek_secret = derive_kek(password, salt)?;
     let secret_bytes = kek_secret
         .decrypt(blob)
@@ -336,7 +327,5 @@ pub fn unlock_key_blob(blob: &[u8], salt: &[u8], password: &str) -> Result<(), J
         .as_slice()
         .try_into()
         .map_err(|_| JsError::new("unlocked plaintext is not 32 bytes"))?;
-    let sk = PrivateKey::from(arr);
-    SESSION_KEY.with(|s| *s.borrow_mut() = Some(sk));
-    Ok(())
+    load_key(hub_base, PrivateKey::from(arr))
 }

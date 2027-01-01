@@ -2,8 +2,8 @@
 //! `RequireUser` accepts either auth:
 //!
 //! - [`SdkTransport`] — the vault and account routes, as the web key: a
-//!   short-lived EdDSA JWT minted from the session key per request. It
-//!   is the browser's [`Transport`] under `zim_api::hub::web_key`, which
+//!   short-lived EdDSA JWT minted per request from the hub's own key in
+//!   the [`keyring`](crate::keyring). It is the browser's [`Transport`] under `zim_api::hub::web_key`, which
 //!   owns those routes and everything done with them.
 //! - [`HubClient`] — escrow and device enrollment, on the browser
 //!   session cookie (sent same-origin), where the key isn't a peer yet.
@@ -19,8 +19,6 @@ use reqwest::Client;
 use url::Url;
 use zim_api::hub::web_key::{Route, Transport, TransportError};
 
-use crate::SESSION_KEY;
-
 mod client;
 mod did;
 
@@ -31,18 +29,15 @@ pub(crate) use did::{resolve_hub, resolve_user_members};
 // Auth + dispatch.
 // ---------------------------------------------------------------------------
 
-/// Mint an EdDSA JWT for `base` (the audience) from the loaded session
-/// key: the same minter the daemons use, on the browser's clock.
+/// Mint an EdDSA JWT for `base` (the audience) from that hub's web key
+/// ("hub <base> is locked" without one): the same minter the daemons
+/// use, on the browser's clock.
 fn mint_jwt(base: &Url) -> Result<String, String> {
-    SESSION_KEY.with(|cell| {
-        let borrow = cell.borrow();
-        let sk = borrow.as_ref().ok_or("no session key loaded")?;
-        let now = (js_sys::Date::now() / 1000.0) as i64;
-        Ok(zim_api::hub::jwt::mint_at_time(sk, base.as_str(), now))
-    })
+    let now = (js_sys::Date::now() / 1000.0) as i64;
+    crate::keyring::mint_jwt_at(base, now)
 }
 
-/// The browser's [`Transport`]: `fetch`, authenticated as the session
+/// The browser's [`Transport`]: `fetch`, authenticated as the hub's web
 /// key.
 #[derive(Clone, Debug)]
 pub(crate) struct SdkTransport {

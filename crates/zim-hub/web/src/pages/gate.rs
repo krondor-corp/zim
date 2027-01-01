@@ -1,4 +1,5 @@
-//! Blocking web-key gate: load the account's web key into WASM memory.
+//! Blocking web-key gate: load the account's web key into WASM memory, as
+//! the key for this hub (the page's own origin) in the SDK's keyring.
 //! Tries the tab-cached seed, then unlock-from-escrow; if the account has no
 //! web key yet, flips to a create form (enroll). No redirect — it's a step
 //! inside the authenticated app.
@@ -52,7 +53,7 @@ pub fn key_gate(props: &Props) -> Html {
             if has_web_key {
                 if let Ok(seed) = SessionStorage::get::<String>(SS_KEY) {
                     if let Ok(bytes) = hex::decode(&seed) {
-                        if zim_wasm::load_key_from_session(&bytes).is_ok() {
+                        if zim_wasm::load_key_from_session(&origin(), &bytes).is_ok() {
                             on_ready.emit(());
                         }
                     }

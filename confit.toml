@@ -1,4 +1,7 @@
-# zim's confit config: per-branch dev ports and names. No secrets.
+# zim's confit config: per-branch dev ports and names, and where the
+# TestFlight credentials are. No secret is in this file:
+# `secret://op://…` values are read from 1Password when resolved, and
+# only `make ios-testflight` resolves them.
 #
 # confit (https://confit.krondor.org) is a required dev tool, like
 # cargo. `./bin/dev` resolves this once at startup, so every worktree
@@ -23,8 +26,15 @@
 # `./bin/dev ports` prints this worktree's slot and ports;
 # `confit validate` checks the layout.
 
+[providers.op]
+cmd = "op read {uri}"
+
 [project]
 name = "zim"
+
+[vars]
+# The 1Password vault holding zim's release credentials.
+vault = "zim-release"
 
 [ports]
 band = 17100
@@ -58,3 +68,12 @@ MINIO_CONSOLE_PORT = "{ports.infra.minio_console}"
 LAN_HUB_PORT       = "{ports.infra.lan_hub}"
 ZIM_DEV_SLOT       = "{ports.slot}"
 ZIM_DEV_SLUG       = "{ports.slug}"
+
+# `make ios-testflight`: the Apple team and an App Store Connect API key,
+# one 1Password item `APP_STORE_CONNECT` with a field for each (`p8` is
+# the whole AuthKey_<key id>.p8, BEGIN/END lines included).
+[env.testflight]
+APPLE_DEVELOPMENT_TEAM = "secret://op://{vars.vault}/APP_STORE_CONNECT/team_id"
+APPLE_API_ISSUER       = "secret://op://{vars.vault}/APP_STORE_CONNECT/issuer_id"
+APPLE_API_KEY          = "secret://op://{vars.vault}/APP_STORE_CONNECT/key_id"
+APPLE_API_KEY_P8       = "secret://op://{vars.vault}/APP_STORE_CONNECT/p8"

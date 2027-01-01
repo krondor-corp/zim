@@ -71,6 +71,9 @@ ios: ## Run the iOS app in the simulator against this worktree's hub (starts it;
 ios-ipa: ## Build an unsigned target/ios/Zim.ipa for SideStore/AltStore, against the production hub (VERSION=0.2.0; default crates/zim-ios/Cargo.toml)
 	bin/ios-ipa $(VERSION)
 
+.PHONY: ios-testflight
+ios-testflight: ## Build a signed IPA and upload it to TestFlight (credentials from 1Password via confit; BUILD=7, default a timestamp)
+	confit run env.testflight bin/ios-testflight $(BUILD)
 
 .PHONY: ios-ipa-dev
 ios-ipa-dev: ## Build ~/Downloads/Zim-dev.ipa against the LAN hub (http://<mac>.local:17189, whichever worktree runs `make dev LAN=1`)

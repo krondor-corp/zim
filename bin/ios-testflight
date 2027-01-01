@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Build a signed Zim.ipa and upload it to App Store Connect (TestFlight).
+#
+#   bin/ios-testflight [build-number]   # default: UTC timestamp (YYYYMMDDHHMM)
+#   UPLOAD=0 bin/ios-testflight …       # build and sign only; prints the IPA path
+#
+# Needs an Apple Developer Program team and an App Store Connect API key
+# (Users and Access → Integrations → Team Keys, role Admin: a lesser role
+# builds but fails the export with "Cloud signing permission error"):
+#
+#   APPLE_DEVELOPMENT_TEAM   the 10-character team id
+#   APPLE_API_ISSUER         the key's issuer id
+#   APPLE_API_KEY            the key id
+#   APPLE_API_KEY_P8         the contents of its AuthKey_<key id>.p8, or
+#   APPLE_API_KEY_PATH       a path to that file
+#
+# `make ios-testflight` reads them from 1Password (confit.toml
+# `[env.testflight]`); run this directly to pass your own.
+#
+# The app record (bundle id org.krondor.zim) must already exist in App
+# Store Connect. Xcode signs automatically with the API key: it registers
+# the bundle id and makes the distribution certificate and profile itself.
+#
+# The marketing version is crates/zim-ios/Cargo.toml's. App Store Connect
+# wants a new build number for every upload of a version, hence the
+# timestamp. The app loads the production hub (the release default).
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+ios="$root/crates/zim-ios"
+# Passed explicitly: with no `version` in the config, Tauri takes the
+# marketing version from the build number instead of from Cargo.toml.
+version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ios/Cargo.toml" | head -1)"
+build="${1:-$(date -u +%Y%m%d%H%M)}"
+for v in APPLE_DEVELOPMENT_TEAM APPLE_API_ISSUER APPLE_API_KEY; do
+  [[ -n "${!v:-}" ]] || { echo "ios-testflight: $v is not set (see the top of $0)" >&2; exit 1; }
+done
+if [[ -z "${APPLE_API_KEY_P8:-}" ]]; then
+  [[ -n "${APPLE_API_KEY_PATH:-}" ]] ||
+    { echo "ios-testflight: neither APPLE_API_KEY_P8 nor APPLE_API_KEY_PATH is set (see the top of $0)" >&2; exit 1; }
+  [[ -r "$APPLE_API_KEY_PATH" ]] || { echo "ios-testflight: can't read $APPLE_API_KEY_PATH" >&2; exit 1; }
+fi
+[[ "$build" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] ||
+  { echo "ios-testflight: build number '$build' must be one to three dotted integers" >&2; exit 1; }
+
+# Shares bin/ios-ipa's lock: both drive the same Xcode project and archive.
+lock="$ios/gen/apple/build/.ios-ipa.lock"
+mkdir -p "$(dirname "$lock")"
+mkdir "$lock" 2>/dev/null || {
+  echo "ios-testflight: another build is running in this checkout ($lock; remove it if none is)" >&2
+  exit 1
+}
+work="$(mktemp -d)"
+# `cargo tauri ios build` writes the version into the committed Info.plist
+# and the team into the Xcode project; put both back so a build leaves the
+# tree clean.
+tracked=("$ios/gen/apple/zim-ios_iOS/Info.plist" "$ios/gen/apple/zim-ios.xcodeproj/project.pbxproj")
+for f in "${tracked[@]}"; do cp "$f" "$work/$(basename "$f")"; done
+restore() {
+  for f in "${tracked[@]}"; do cp "$work/$(basename "$f")" "$f"; done
+  rm -rf "$work"
+  rmdir "$lock" 2>/dev/null || true
+}
+trap restore EXIT
+
+# Xcode and altool take the key as a file: a key passed by value lives in
+# the (0700, removed on exit) work dir for the length of the build.
+if [[ -n "${APPLE_API_KEY_P8:-}" ]]; then
+  export APPLE_API_KEY_PATH="$work/AuthKey_$APPLE_API_KEY.p8"
+  (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" >"$APPLE_API_KEY_PATH")
+  unset APPLE_API_KEY_P8
+fi
+
+ipa="$ios/gen/apple/build/arm64/Zim.ipa"
+rm -f "$ipa"
+(
+  cd "$ios"
+  cargo tauri ios build --ci --export-method app-store-connect \
+    --config "$(jq -nc --arg v "$version" --arg b "$build" '{version: $v, bundle: {iOS: {bundleVersion: $b}}}')"
+)
+[[ -f "$ipa" ]] || { echo "ios-testflight: no IPA at $ipa (build failed above)" >&2; exit 1; }
+
+# The IPA is signed, so nothing can be patched now: check what it carries.
+unzip -q -o "$ipa" 'Payload/*.app/Info.plist' -d "$work/ipa"
+plist=("$work"/ipa/Payload/*.app/Info.plist)
+carries="$(plutil -extract CFBundleShortVersionString raw "${plist[0]}") ($(plutil -extract CFBundleVersion raw "${plist[0]}"))"
+[[ "$carries" == "$version ($build)" ]] ||
+  { echo "ios-testflight: the IPA is Zim $carries, wanted $version ($build)" >&2; exit 1; }
+
+if [[ "${UPLOAD:-1}" == 0 ]]; then
+  echo "ios-testflight: built Zim $version ($build), not uploaded" >&2
+  echo "$ipa"
+  exit 0
+fi
+xcrun altool --upload-app -f "$ipa" -t ios \
+  --api-key "$APPLE_API_KEY" --api-issuer "$APPLE_API_ISSUER" --p8-file-path "$APPLE_API_KEY_PATH"
+echo "ios-testflight: uploaded Zim $version ($build); it shows under TestFlight once Apple has processed it" >&2

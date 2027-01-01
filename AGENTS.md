@@ -16,6 +16,7 @@ make hub                     # Start the hub in the dev tmux session (hot reload
 make dev                     # Whole dev stack in tmux: daemons + hub + fixtures + enroll
 make ios                     # iOS app in the simulator against this worktree's hub
 make ios-ipa                 # Unsigned target/ios/Zim.ipa for SideStore/AltStore (production hub)
+make ios-testflight          # Signed IPA uploaded to TestFlight (credentials from 1Password via confit)
 make dev IPA=1               # ...plus ~/Downloads/Zim-dev.ipa against this worktree's hub over Wi-Fi
 make dev-clean               # Kill the dev session, wipe ./data + minio state
 ./bin/dev ports              # This worktree's dev ports/tmux session (per-worktree via confit)

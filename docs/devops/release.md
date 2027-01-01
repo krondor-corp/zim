@@ -279,9 +279,42 @@ re-signs the IPA with the user's own Apple ID, so no signing secrets live in
 CI. Pull requests touching `crates/zim-ios/`, `bin/ios-ipa`,
 `bin/sidestore-source` or the workflow build the same IPA (plus source and
 checksum) as a workflow artifact, `Zim-pr<N>-run<M>`, without publishing, so a
-broken iOS build fails the PR, not the tag. The App Store path is separate and
-unchanged: a signed `cargo tauri ios build --export-method app-store-connect`
-with a development team.
+broken iOS build fails the PR, not the tag.
+
+### TestFlight
+
+TestFlight builds are separate from the release train and run from a
+developer's Mac, not CI: `make ios-testflight` (`bin/ios-testflight`) runs a
+signed `cargo tauri ios build --export-method app-store-connect` and uploads
+the IPA with `xcrun altool`. It needs the team and an App Store Connect API
+key (Users and Access → Integrations → Team Keys, role Admin: a lesser role
+builds, then fails the export with "Cloud signing permission error"). The
+make target reads them from 1Password through confit (`confit.toml`
+`[env.testflight]`): one item, `APP_STORE_CONNECT`, in the `zim-release`
+vault, with four fields:
+
+| Field | Value |
+|---|---|
+| `team_id` | the 10-character team id |
+| `issuer_id` | the key's issuer id |
+| `key_id` | the key id |
+| `p8` | the whole `AuthKey_<key id>.p8`, BEGIN/END lines included |
+
+```bash
+make ios-testflight                  # BUILD=7 for a build number; default a UTC timestamp
+```
+
+Without 1Password, run `bin/ios-testflight` directly with
+`APPLE_DEVELOPMENT_TEAM`, `APPLE_API_ISSUER`, `APPLE_API_KEY` and either
+`APPLE_API_KEY_P8` (the key's contents) or `APPLE_API_KEY_PATH` exported.
+
+The app record for `org.krondor.zim` must exist in App Store Connect first
+(created once, by hand). Xcode signs automatically with the API key, so no
+certificate or profile is set up locally. The marketing version is the
+crate's; every upload of a version needs a new build number, which is why it
+defaults to a timestamp. `UPLOAD=0` stops after the signed build. Export
+compliance is not declared in `Info.plist`: App Store Connect asks for it on
+each build.
 
 ## Desktop app
 

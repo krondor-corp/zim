@@ -91,7 +91,7 @@ pub fn vaults() -> Html {
                         { for v.iter().map(|item| {
                             let id = item.vault_id;
                             let id_str = id.to_string();
-                            let name = if item.name.is_empty() { short_id(&id_str) } else { item.name.clone() };
+                            let name = row_label(item);
                             html! {
                                 <Link<Route> to={Route::Vault { id }} classes="vault-row">
                                     <span class="vault-row__name">{ name }</span>
@@ -117,5 +117,57 @@ pub fn vaults() -> Html {
             { body }
             { dialog_html }
         </div>
+    }
+}
+
+/// What a vault row reads: its name (its short id when unnamed), then —
+/// when the list spans several hubs — the host of the hub it lives on,
+/// as `notes · hub.example`.
+fn row_label(item: &VaultItem) -> String {
+    let name = if item.name.is_empty() {
+        short_id(&item.vault_id.to_string())
+    } else {
+        item.name.clone()
+    };
+    match item.hub.as_ref().and_then(|hub| hub.host_str()) {
+        Some(host) => format!("{name} \u{b7} {host}"),
+        None => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_label;
+    use zim_api::hub::VaultItem;
+
+    fn alice_s_notes(hub: Option<&str>) -> VaultItem {
+        VaultItem {
+            vault_id: "ab".repeat(32).parse().unwrap(),
+            name: "notes".to_string(),
+            hub: hub.map(|h| h.parse().unwrap()),
+        }
+    }
+
+    #[test]
+    fn alice_sees_which_hub_a_vault_lives_on_in_a_list_of_several() {
+        let notes = alice_s_notes(Some("https://hub.example/"));
+        assert_eq!(row_label(&notes), "notes \u{b7} hub.example");
+    }
+
+    #[test]
+    fn on_a_single_hub_alice_sees_just_the_name_as_before() {
+        assert_eq!(row_label(&alice_s_notes(None)), "notes");
+    }
+
+    #[test]
+    fn an_unnamed_vault_shows_its_short_id_then_its_hub() {
+        let unnamed = VaultItem {
+            name: String::new(),
+            ..alice_s_notes(Some("https://hub.example:8443/"))
+        };
+        assert_eq!(
+            row_label(&unnamed),
+            "abababab\u{2026}ababab \u{b7} hub.example"
+        );
     }
 }

@@ -180,6 +180,9 @@ mod tests {
             yaml: "title: Done\n",
             ..fm.expect("frontmatter")
         };
-        assert_eq!(join_frontmatter(Some(fm), body), "---\ntitle: Done\n---\n* a\n");
+        assert_eq!(
+            join_frontmatter(Some(fm), body),
+            "---\ntitle: Done\n---\n* a\n"
+        );
     }
 }

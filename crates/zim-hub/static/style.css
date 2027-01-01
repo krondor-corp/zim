@@ -1728,6 +1728,27 @@ button.app-menu__item {
 /* --- Milkdown (.md editor), themed from the hub palette. Crepe's own
  * stylesheet is lazy-loaded from /static/milkdown/ on first .md open. ---- */
 
+/* A note's YAML frontmatter, split off above the WYSIWYG body (Milkdown
+   can't edit it): plain, quiet monospace on the page color. */
+.md-frontmatter {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0 0 1rem;
+    padding: 0.5rem 0.75rem;
+    overflow: hidden;
+    resize: none;
+    background: transparent;
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--radius);
+    outline: none;
+    color: hsl(var(--muted-foreground));
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    line-height: 1.6;
+}
+.md-frontmatter:focus { color: hsl(var(--foreground)); border-color: hsl(var(--muted-foreground) / 0.5); }
+
 /* Milkdown overrides — container controls width, editor fills it */
 .milkdown-wrap { overflow: visible; margin-top: 0; }
 #editor-root.milkdown-wrap { margin-top: 0; }

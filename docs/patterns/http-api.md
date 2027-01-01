@@ -453,7 +453,10 @@ Authenticated. Drops the caller's grant. `204`, or `404` when there was none.
 ### Hub Vault And Account Routes
 
 All authenticated (`RequireUser`: session cookie or a JWT signed by an
-enrolled key). Request and reply types are in `zim_api::hub::vault` and
+enrolled key). A bootstrap token is refused here, as on every route but
+`GET /api/v0/me`, escrow list/get/put and the enroll challenge + self-enroll
+(`RequireBootstrap`; see [Identity](../product/identity.md#bootstrap-token)).
+Request and reply types are in `zim_api::hub::vault` and
 `zim_api::hub::account`; the client over them is `zim_api::hub::web_key`.
 Behaviour is specified in
 [The Hub](../architecture/vaults/hub.md).

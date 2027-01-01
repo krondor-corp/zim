@@ -167,3 +167,20 @@ Another app can claim the `zim-auth` scheme and read the token. It cannot
 redeem it without the verifier, which never leaves the app, and a wrong attempt
 still burns the token. Failures hand `zim-auth://callback?error=failed` back so
 the sheet closes and the app returns to the sign-in page.
+
+## Bootstrap Token
+
+A web app on another origin cannot send the hub's `SameSite=Lax` session
+cookie, and until it holds a web key it cannot sign a web-key JWT. The hub
+can issue it a bootstrap token instead: an HS256 JWT signed with the session
+secret, with claims `{sub: user_id, email, aud: host_name, scope: "bootstrap",
+iat, exp}`, valid for ten minutes, sent as `Authorization: Bearer`. The hub
+tells it apart from a web-key JWT by its header: `HS256` and no `kid` (a
+web-key JWT is EdDSA and always has one).
+
+A bootstrap token sets up a key and does nothing more. It is accepted only by
+`GET /api/v0/me`, escrow list/get/put, and the enroll challenge and
+self-enroll — what it takes to create or recover a web key and enroll it.
+Every other authenticated route, admin routes included, answers it with `401`
+as if no credential were sent. It is minted in code (`mint_bootstrap`); no
+sign-in flow issues one yet.

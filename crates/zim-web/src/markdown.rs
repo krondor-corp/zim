@@ -14,6 +14,66 @@ pub fn is_edit(baseline: Option<&str>, markdown: &str) -> bool {
     baseline.is_some_and(|b| b != markdown)
 }
 
+/// A note's leading YAML frontmatter, split into the exact bytes around it
+/// so it goes back unchanged: `open` is the first `---` line with its line
+/// ending, `yaml` what's between the fences (its last line ending included),
+/// `close` the closing `---` line with its line ending (none at end of file).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Frontmatter<'a> {
+    pub open: &'a str,
+    pub yaml: &'a str,
+    pub close: &'a str,
+}
+
+/// Milkdown can't edit frontmatter (it reads the fences as a rule and a
+/// setext heading), so the block is split off first. Only a block that opens
+/// with a `---` line on line 1 and closes with a `---` line counts; an
+/// unclosed fence is no frontmatter. `\r\n` endings are kept as they are.
+pub fn split_frontmatter(text: &str) -> (Option<Frontmatter<'_>>, &str) {
+    let open_len = if text.starts_with("---\n") {
+        4
+    } else if text.starts_with("---\r\n") {
+        5
+    } else {
+        return (None, text);
+    };
+    let mut at = open_len;
+    while at < text.len() {
+        let rest = &text[at..];
+        let line = rest.split_inclusive('\n').next().unwrap_or(rest);
+        if line.trim_end_matches(['\r', '\n']) == "---" {
+            let end = at + line.len();
+            let fm = Frontmatter {
+                open: &text[..open_len],
+                yaml: &text[open_len..at],
+                close: &text[at..end],
+            };
+            return (Some(fm), &text[end..]);
+        }
+        at += line.len();
+    }
+    (None, text)
+}
+
+/// Puts a split note back together; with the parts `split_frontmatter`
+/// returned this is the input, byte for byte.
+pub fn join_frontmatter(frontmatter: Option<Frontmatter<'_>>, body: &str) -> String {
+    match frontmatter {
+        Some(fm) => [fm.open, fm.yaml, fm.close, body].concat(),
+        None => body.to_owned(),
+    }
+}
+
+/// A textarea hands back `\n` line endings whatever it was given: restore
+/// `\r\n` when the note's fences use it, so an edit doesn't mix endings.
+pub fn with_fence_eol(open: &str, typed: &str) -> String {
+    if open.ends_with("\r\n") {
+        typed.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        typed.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,5 +107,79 @@ mod tests {
     #[test]
     fn updates_during_mount_before_a_baseline_exists_are_not_edits() {
         assert!(!is_edit(None, "anything\n"));
+    }
+
+    #[test]
+    fn carol_s_note_with_frontmatter_splits_into_yaml_and_body() {
+        let text = "---\ntitle: Plan\ntags: [a]\n---\n# Plan\n";
+        let (fm, body) = split_frontmatter(text);
+        let fm = fm.expect("frontmatter");
+        assert_eq!(fm.yaml, "title: Plan\ntags: [a]\n");
+        assert_eq!(body, "# Plan\n");
+        assert_eq!(join_frontmatter(Some(fm), body), text);
+    }
+
+    #[test]
+    fn a_note_without_frontmatter_is_all_body() {
+        for text in ["# Plan\n", "", "text\n---\nmore\n---\n", " ---\na\n---\n"] {
+            assert_eq!(split_frontmatter(text), (None, text));
+        }
+    }
+
+    #[test]
+    fn an_unclosed_fence_is_not_frontmatter() {
+        let text = "---\ntitle: Plan\n# Plan\n";
+        assert_eq!(split_frontmatter(text), (None, text));
+        assert_eq!(split_frontmatter("---\n"), (None, "---\n"));
+    }
+
+    #[test]
+    fn dave_s_windows_note_keeps_its_crlf_endings() {
+        let text = "---\r\ntitle: Plan\r\n---\r\nbody\r\n";
+        let (fm, body) = split_frontmatter(text);
+        let fm = fm.expect("frontmatter");
+        assert_eq!(fm.yaml, "title: Plan\r\n");
+        assert_eq!(body, "body\r\n");
+        assert_eq!(join_frontmatter(Some(fm), body), text);
+        // His textarea edit comes back with `\n`: it's saved as `\r\n`.
+        assert_eq!(with_fence_eol(fm.open, "title: Done\n"), "title: Done\r\n");
+        assert_eq!(with_fence_eol("---\n", "title: Done\n"), "title: Done\n");
+    }
+
+    #[test]
+    fn empty_frontmatter_and_a_closing_fence_at_end_of_file_round_trip() {
+        let (fm, body) = split_frontmatter("---\n---\nbody\n");
+        assert_eq!(fm.map(|f| f.yaml), Some(""));
+        assert_eq!(body, "body\n");
+        let (fm, body) = split_frontmatter("---\na: 1\n---");
+        assert_eq!(fm.map(|f| (f.yaml, f.close)), Some(("a: 1\n", "---")));
+        assert_eq!(body, "");
+    }
+
+    #[test]
+    fn every_note_round_trips_through_split_and_join_unchanged() {
+        for text in [
+            "---\na: 1\n---\nbody",
+            "---\n---\n",
+            "---\r\n---\r\n",
+            "---\na: 1\n---",
+            "---\na: 1\n--- \nb\n---\n\n# x\n",
+            "no frontmatter\n",
+            "---\nunclosed\n",
+            "",
+        ] {
+            let (fm, body) = split_frontmatter(text);
+            assert_eq!(join_frontmatter(fm, body), text, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn alice_edits_her_yaml_and_the_body_is_kept_as_is() {
+        let (fm, body) = split_frontmatter("---\ntitle: Plan\n---\n* a\n");
+        let fm = Frontmatter {
+            yaml: "title: Done\n",
+            ..fm.expect("frontmatter")
+        };
+        assert_eq!(join_frontmatter(Some(fm), body), "---\ntitle: Done\n---\n* a\n");
     }
 }

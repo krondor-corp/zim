@@ -1,5 +1,5 @@
 //! [`HubClient`] — the JS-facing SDK over the escrow and enrollment
-//! routes (cookie-authed) — and [`LocalKey`].
+//! routes (cookie- or bootstrap-token-authed) — and [`LocalKey`].
 
 use url::Url;
 use wasm_bindgen::prelude::*;
@@ -13,7 +13,8 @@ use zim_did::DidUrl;
 /// Escrow and device enrollment against one hub, as the signed-in
 /// browser session. The requests are `zim_api`'s own; the session
 /// cookie rides along because `fetch` sends it to the page's own
-/// origin. The key it enrolls or unlocks is
+/// origin — or, for a hub on another origin, a bootstrap token does
+/// ([`HubClient::with_bootstrap`]). The key it enrolls or unlocks is
 /// held in the keyring as that hub's web key.
 #[wasm_bindgen]
 pub struct HubClient {
@@ -35,6 +36,15 @@ impl HubClient {
         Ok(Self {
             client: Client::new(&base).map_err(js_err)?,
             base,
+        })
+    }
+
+    /// This client, sending `Authorization: Bearer <token>` on its escrow
+    /// and enroll calls in place of relying on the session cookie.
+    pub fn with_bootstrap(&self, token: String) -> Result<HubClient, JsError> {
+        Ok(Self {
+            client: Client::with_bearer(&self.base, &token).map_err(js_err)?,
+            base: self.base.clone(),
         })
     }
 
@@ -64,7 +74,8 @@ impl HubClient {
         let salt = blob.salt();
         let wrapped = blob.encrypted_blob();
 
-        // 3. Escrow the wrapped blob (cookie-authed — key isn't a peer yet).
+        // 3. Escrow the wrapped blob (cookie- or bootstrap-authed — the key
+        //    isn't a peer yet).
         self.client
             .call(PutEscrowRequest(PutEscrowBody {
                 did: did.clone(),

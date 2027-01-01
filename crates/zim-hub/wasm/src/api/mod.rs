@@ -6,7 +6,8 @@
 //!   the [`keyring`](crate::keyring). It is the browser's [`Transport`] under `zim_api::hub::web_key`, which
 //!   owns those routes and everything done with them.
 //! - [`HubClient`] — escrow and device enrollment, on the browser
-//!   session cookie (sent same-origin), where the key isn't a peer yet.
+//!   session cookie (sent same-origin) or a bootstrap token
+//!   ([`HubClient::with_bootstrap`]), where the key isn't a peer yet.
 //!   It sends `zim_api`'s own request types through `zim_api::Client`.
 //!
 //! reqwest's wasm client is `fetch`-backed and `!Send`, so the

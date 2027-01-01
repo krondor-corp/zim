@@ -51,7 +51,11 @@ impl Backend for HubBackend {
             .map_err(|e| jserr(e.into()))?;
         Ok(known
             .into_iter()
-            .map(|(vault_id, name)| VaultItem { vault_id, name })
+            .map(|(vault_id, name)| VaultItem {
+                vault_id,
+                name,
+                hub: None,
+            })
             .collect())
     }
 
@@ -297,7 +301,11 @@ pub async fn held_vaults() -> Result<Vec<Held>, String> {
     for (vault_id, name) in known {
         if let Ok(fs) = WasmFs::open(vault_id, &origin()).await {
             held.push(Held {
-                vault: VaultItem { vault_id, name },
+                vault: VaultItem {
+                    vault_id,
+                    name,
+                    hub: None,
+                },
                 members: fs.info().members,
             });
         }

@@ -6,6 +6,10 @@
 //! gate checks the `u:` segment against the signed-in user — admins
 //! included, no bypass. See [`crate::access::can_access_escrow_did`].
 //!
+//! `list`, `GET` and `PUT` take a bootstrap token too
+//! ([`RequireBootstrap`]): a web app without a key yet escrows a new one
+//! or recovers an old one with it. `DELETE` stays on [`RequireUser`].
+//!
 //! Writes are first-write-wins. Phase 3 will add a signed-challenge
 //! check on writes/deletes so only someone currently holding the
 //! unwrapped key can rotate or revoke.
@@ -24,7 +28,7 @@ use zim_did::DidUrl;
 use crate::access::can_access_escrow_did;
 use crate::database::models::EscrowedKey;
 use crate::http::api::body::ApiJson;
-use crate::http::auth::RequireUser;
+use crate::http::auth::{RequireBootstrap, RequireUser};
 use crate::state::AppState;
 
 pub fn router(state: AppState) -> Router<AppState> {
@@ -57,7 +61,7 @@ fn blob_of(row: &EscrowedKey) -> Option<EscrowBlob> {
 /// DIDs escrowed by the signed-in user. The recovery path on a
 /// fresh browser: list → pick → `GET /?did=…` → unwrap locally.
 /// Only DIDs + timestamps — never the wrapped blobs in bulk.
-async fn list(State(state): State<AppState>, RequireUser(user): RequireUser) -> Response {
+async fn list(State(state): State<AppState>, RequireBootstrap(user): RequireBootstrap) -> Response {
     match EscrowedKey::list_for_user(user.id(), &state.db).await {
         Ok(rows) => Json(
             rows.iter()
@@ -85,7 +89,7 @@ pub struct EscrowQuery {
 
 async fn fetch(
     State(state): State<AppState>,
-    RequireUser(user): RequireUser,
+    RequireBootstrap(user): RequireBootstrap,
     Query(q): Query<EscrowQuery>,
 ) -> Response {
     let did = q.did.to_string();
@@ -111,7 +115,7 @@ async fn fetch(
 
 async fn put_(
     State(state): State<AppState>,
-    RequireUser(user): RequireUser,
+    RequireBootstrap(user): RequireBootstrap,
     ApiJson(body): ApiJson<PutEscrowBody>,
 ) -> Response {
     // The DID, the bytes and the wrap scheme arrive typed: `ApiJson`

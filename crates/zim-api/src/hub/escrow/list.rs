@@ -6,7 +6,7 @@ use super::EscrowListItem;
 use crate::ApiRequest;
 
 /// DIDs and timestamps only, never the wrapped blobs in bulk. **Hub
-/// route to mirror:** `GET /api/v0/escrow/list` (RequireUser).
+/// route to mirror:** `GET /api/v0/escrow/list` (RequireBootstrap).
 pub struct ListEscrowRequest;
 
 impl ApiRequest for ListEscrowRequest {

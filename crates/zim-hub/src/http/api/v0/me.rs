@@ -2,8 +2,9 @@
 //!
 //! The browser SPA fetches this to build did fragments
 //! (`did:web:<host>:u:<user_id>#…`) for web-key creation and to show who's
-//! signed in. `RequireUser` (not onboarded) so a keyless user can still
-//! reach it to *create* their web key.
+//! signed in. `RequireBootstrap` (not onboarded) so a keyless user — or
+//! a web app holding only a bootstrap token — can still reach it to
+//! *create* their web key.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -15,10 +16,13 @@ use zim_api::hub::Me;
 use zim_did::Did;
 
 use crate::database::models::UserPeer;
-use crate::http::auth::RequireUser;
+use crate::http::auth::RequireBootstrap;
 use crate::state::AppState;
 
-pub async fn handler(State(state): State<AppState>, RequireUser(user): RequireUser) -> Response {
+pub async fn handler(
+    State(state): State<AppState>,
+    RequireBootstrap(user): RequireBootstrap,
+) -> Response {
     let has_web_key = UserPeer::user_has_web_key(user.id(), &state.db)
         .await
         .unwrap_or(false);

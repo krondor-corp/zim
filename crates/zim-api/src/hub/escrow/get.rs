@@ -8,7 +8,7 @@ use crate::ApiRequest;
 
 /// `404` when nothing is escrowed under `did`, or it is not the
 /// caller's. **Hub route to mirror:** `GET /api/v0/escrow`
-/// (RequireUser).
+/// (RequireBootstrap).
 pub struct GetEscrowRequest {
     pub did: DidUrl,
 }

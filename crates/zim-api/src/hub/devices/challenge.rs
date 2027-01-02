@@ -20,7 +20,7 @@ pub struct EnrollChallenge {
 }
 
 /// **Hub route to mirror:** `GET /api/v0/devices/enroll-challenge`
-/// (RequireUser).
+/// (RequireBootstrap).
 pub struct EnrollChallengeRequest;
 
 impl ApiRequest for EnrollChallengeRequest {

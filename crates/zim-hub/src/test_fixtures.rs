@@ -1,13 +1,14 @@
 //! Shared test fixtures: an in-memory hub database with named users,
-//! and auth config. Tests read as stories — Alice and Bob are tenants
+//! auth config, and a whole hub's state to route requests through. Tests read as stories — Alice and Bob are tenants
 //! of one hub — so the setup lives here instead of in every test.
 
 use zim_crypto::{PrivateKey, PublicKey};
+use zim_peer::{BlobsProvider, Peer, SqliteVaultLog};
 
 use crate::config::{AuthConfig, AuthProvider, GoogleOAuth};
 use crate::database::models::{PeerKind, User, UserPeer};
 use crate::database::types::DbAuthProvider;
-use crate::Database;
+use crate::{AppState, Database};
 
 /// The Google provider with placeholder credentials.
 pub fn google() -> AuthProvider {
@@ -25,6 +26,45 @@ pub fn auth_config(admin_emails: &[&str]) -> AuthConfig {
         providers: vec![google()],
         service_secret: "service-secret".into(),
     }
+}
+
+/// A dev hub over `db` — [`auth_config`] with no bootstrap admins, and an
+/// offline peer with in-memory blobs and log — ready for
+/// [`crate::http::build_router`].
+pub async fn app_state(db: &Database) -> AppState {
+    let peer = Peer::builder()
+        .with_secret(PrivateKey::generate())
+        .with_log(SqliteVaultLog::in_memory().expect("in-memory log"))
+        .with_blobs(BlobsProvider::memory().await.expect("in-memory blobs"))
+        .build()
+        .await
+        .expect("offline peer");
+    AppState {
+        listen_address: "127.0.0.1:17190".parse().expect("listen address"),
+        did: "did:web:127.0.0.1%3A17190".into(),
+        host: "127.0.0.1%3A17190".into(),
+        peer,
+        db: db.clone(),
+        auth: auth_config(&[]),
+    }
+}
+
+/// An admin to create: an authorized admin Google user
+/// `<name>@example.com`.
+pub async fn admin(db: &Database, name: &str) -> User {
+    let email = format!("{name}@example.com");
+    let sub = format!("{name}-sub");
+    User::create(
+        &email,
+        name,
+        true,
+        true,
+        DbAuthProvider::Google,
+        Some(&sub),
+        db,
+    )
+    .await
+    .expect("create fixture admin")
 }
 
 /// A user to create: `user(&db, "alice").await` is an approved,
@@ -81,6 +121,12 @@ pub async fn enroll_web_key(db: &Database, user: &User) -> PublicKey {
 /// Enroll a fresh daemon for `user`; returns its public key (what the
 /// hub sees as the sender of that daemon's pushes).
 pub async fn enroll_daemon(db: &Database, user: &User) -> PublicKey {
+    daemon_key(db, user).await.public()
+}
+
+/// Enroll a fresh daemon for `user`; returns its secret key, to sign
+/// web-key JWTs as that daemon.
+pub async fn daemon_key(db: &Database, user: &User) -> PrivateKey {
     let key = PrivateKey::generate();
     UserPeer::create(
         user.id(),
@@ -92,5 +138,5 @@ pub async fn enroll_daemon(db: &Database, user: &User) -> PublicKey {
     )
     .await
     .expect("enroll daemon");
-    key.public()
+    key
 }

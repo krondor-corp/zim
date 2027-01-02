@@ -1,6 +1,6 @@
 //! Auth-facing surface: session introspection + daemon pairing.
 //!
-//! - [`me`] — `GET /api/v0/me`, who's signed in (RequireUser).
+//! - [`me`] — `GET /api/v0/me`, who's signed in (RequireBootstrap).
 //! - [`device_code`] — `POST /api/v0/auth/device-code/{start,poll}`, the
 //!   daemon side of device-code pairing (public).
 //!

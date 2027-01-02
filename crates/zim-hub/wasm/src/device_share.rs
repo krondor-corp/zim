@@ -103,6 +103,7 @@ mod tests {
             vault: VaultItem {
                 vault_id: format!("{seed:02x}").repeat(32).parse::<VaultId>().unwrap(),
                 name: name.to_string(),
+                hub: None,
             },
             members: members.to_vec(),
         }

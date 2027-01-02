@@ -71,6 +71,7 @@ pub fn run(harness: &Harness, hub: &Hub, deadline: Duration) -> Result<()> {
         vault: VaultItem {
             vault_id: id,
             name: VAULT.to_string(),
+            hub: None,
         },
         members: open.info().members,
     }];

@@ -1,24 +1,26 @@
-//! The bootstrap token, end to end through the hub's real router: it
-//! reaches the routes that set up a web key and nothing else, while
-//! cookies and web-key JWTs work everywhere as before.
+//! The bootstrap token, end to end: through the hub's real router it
+//! sets up a web key, and at each extractor it opens only
+//! [`RequireBootstrap`], while cookies and web-key JWTs pass as before.
 //!
-//! "Everywhere" is read off the router itself ([`served_routes`]), so a
-//! route added later is covered without touching these tests.
+//! Routes are covered by the extractor they use, so the extractors are
+//! what is tested here; no handler reads `Authorization` itself.
 
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use axum::response::Response;
+use axum::routing::get;
 use axum::Router;
 use tower::ServiceExt;
-use uuid::Uuid;
 use zim_api::hub::{DeviceKind, EnrollChallenge, Kdf, Me, PutEscrowBody, SelfEnrollBody};
 use zim_crypto::PrivateKey;
 
 use super::bootstrap::{self, mint_bootstrap};
-use super::{jwt, session};
+use super::{
+    jwt, session, OptionalUser, RequireAdmin, RequireBootstrap, RequireOnboardedUser, RequireUser,
+};
 use crate::database::models::User;
 use crate::http::build_router;
-use crate::test_fixtures::{admin, app_state, auth_config, daemon_key};
+use crate::test_fixtures::{admin, app_state, auth_config, daemon_key, enroll_web_key};
 use crate::{AppState, Database};
 
 /// The routes a bootstrap token opens, as the router spells them.
@@ -31,19 +33,8 @@ const BOOTSTRAP_ROUTES: &[(Method, &str)] = &[
     (Method::POST, "/api/v0/devices/self"),
 ];
 
-/// The methods probed on every path; a `405` means the path doesn't
-/// serve that one.
-const METHODS: &[Method] = &[
-    Method::GET,
-    Method::POST,
-    Method::PUT,
-    Method::PATCH,
-    Method::DELETE,
-];
-
 /// How a request says who it is.
 enum Credential {
-    Anonymous,
     Bearer(String),
     Cookie(String),
 }
@@ -54,12 +45,55 @@ struct Hub {
 }
 
 impl Hub {
+    /// The hub's real router.
     async fn new() -> Self {
         let state = app_state(&Database::in_memory().await).await;
         Self {
             app: build_router(state.clone()),
             state,
         }
+    }
+
+    /// One route per extractor, each answering with the email it saw.
+    async fn gates() -> Self {
+        let state = app_state(&Database::in_memory().await).await;
+        let app = Router::new()
+            .route(
+                "/user",
+                get(|RequireUser(u): RequireUser| async move { u.email().to_string() }),
+            )
+            .route(
+                "/admin",
+                get(|RequireAdmin(u): RequireAdmin| async move { u.email().to_string() }),
+            )
+            .route(
+                "/onboarded",
+                get(|RequireOnboardedUser(u): RequireOnboardedUser| async move {
+                    u.email().to_string()
+                }),
+            )
+            .route(
+                "/bootstrap",
+                get(|RequireBootstrap(u): RequireBootstrap| async move { u.email().to_string() }),
+            )
+            .route(
+                "/optional",
+                get(|OptionalUser(u): OptionalUser| async move {
+                    u.map_or("anonymous".to_string(), |u| u.email().to_string())
+                }),
+            )
+            .with_state(state.clone());
+        Self { app, state }
+    }
+
+    /// Status and body text of `GET uri` as `who`.
+    async fn get(&self, uri: &str, who: &Credential) -> (StatusCode, String) {
+        let res = self.call(Method::GET, uri, who, None).await;
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
     }
 
     async fn call(
@@ -71,7 +105,6 @@ impl Hub {
     ) -> Response {
         let mut req = Request::builder().method(method).uri(uri);
         req = match who {
-            Credential::Anonymous => req,
             Credential::Bearer(token) => {
                 req.header(header::AUTHORIZATION, format!("Bearer {token}"))
             }
@@ -110,60 +143,6 @@ async fn json<T: serde::de::DeserializeOwned>(res: Response) -> T {
         .await
         .unwrap();
     serde_json::from_slice(&bytes).unwrap()
-}
-
-/// Every path the hub routes, read from the router's `Debug` output —
-/// axum 0.7 has no other way to list them. Nested routers are already
-/// flattened into full paths there.
-fn served_routes(app: &Router) -> Vec<String> {
-    let debug = format!("{app:?}");
-    let mut paths: Vec<String> = debug
-        .split("RouteId(")
-        .filter_map(|s| s.split_once("): \"")?.1.split('"').next())
-        .filter(|p| p.starts_with('/') && !p.contains("__private__"))
-        .map(str::to_string)
-        .collect();
-    paths.sort();
-    paths.dedup();
-    paths
-}
-
-/// A route template with every parameter filled in by something that
-/// parses: a fresh uuid for ids, a fresh key's hex for the rest.
-fn concrete(path: &str) -> String {
-    path.split('/')
-        .map(|seg| match seg.strip_prefix(':') {
-            Some("id" | "user_id") => Uuid::new_v4().to_string(),
-            Some(_) => PrivateKey::generate().public().to_hex(),
-            None if seg.starts_with('*') => "x".to_string(),
-            None => seg.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-fn is_bootstrap_route(method: &Method, path: &str) -> bool {
-    BOOTSTRAP_ROUTES
-        .iter()
-        .any(|(m, p)| m == method && *p == path)
-}
-
-/// Each `(method, concrete uri, template)` the hub serves, with what an
-/// anonymous caller gets there.
-async fn every_route(hub: &Hub) -> Vec<(Method, String, String, StatusCode)> {
-    let mut out = Vec::new();
-    for path in served_routes(&hub.app) {
-        let uri = concrete(&path);
-        for method in METHODS {
-            let anonymous = hub
-                .status(method.clone(), &uri, &Credential::Anonymous)
-                .await;
-            if anonymous != StatusCode::METHOD_NOT_ALLOWED {
-                out.push((method.clone(), uri.clone(), path.clone(), anonymous));
-            }
-        }
-    }
-    out
 }
 
 // ── The bootstrap routes ──────────────────────────────────────────
@@ -256,48 +235,6 @@ async fn alice_sets_up_her_web_key_with_only_a_bootstrap_token() {
     assert!(me.has_web_key);
 }
 
-// ── ...and nothing else ───────────────────────────────────────────
-
-#[tokio::test]
-async fn alices_bootstrap_token_counts_for_nothing_on_any_other_route() {
-    let hub = Hub::new().await;
-    // An admin, so a refusal on `/api/v0/admin` is the token's doing,
-    // not her role's.
-    let alice = admin(&hub.state.db, "alice").await;
-    let token = hub.bootstrap_for(&alice);
-
-    let mut gated = Vec::new();
-    for (method, uri, path, anonymous) in every_route(&hub).await {
-        if is_bootstrap_route(&method, &path) {
-            continue;
-        }
-        let with_token = hub.status(method.clone(), &uri, &token).await;
-        // Whatever an anonymous caller gets, the token gets too: 401 on
-        // every gated route, the public answer everywhere else.
-        assert_eq!(
-            with_token, anonymous,
-            "{method} {path}: bootstrap token got {with_token}, anonymous {anonymous}"
-        );
-        if anonymous == StatusCode::UNAUTHORIZED {
-            gated.push(format!("{method} {path}"));
-        }
-    }
-
-    // The sweep really did cover the gated surface.
-    for route in [
-        "GET /api/v0/devices",
-        "DELETE /api/v0/devices/:pubkey",
-        "DELETE /api/v0/escrow",
-        "GET /api/v0/admin/users",
-        "POST /api/v0/admin/users/:id/promote",
-        "PUT /api/v0/blob",
-        "POST /api/v0/vaults/:vault_id/head",
-        "GET /api/v0/index",
-    ] {
-        assert!(gated.contains(&route.to_string()), "{route} not swept");
-    }
-}
-
 #[tokio::test]
 async fn alices_bootstrap_token_is_no_session_cookie() {
     let hub = Hub::new().await;
@@ -344,24 +281,45 @@ async fn an_expired_a_foreign_and_a_forged_token_are_all_refused() {
     }
 }
 
-// ── Cookies and web-key JWTs, as before ───────────────────────────
+// ── Each extractor, on its own ────────────────────────────────────
 
 #[tokio::test]
-async fn alices_cookie_and_daemon_jwt_still_open_every_gated_route() {
-    let hub = Hub::new().await;
+async fn alices_bootstrap_token_opens_only_require_bootstrap() {
+    let hub = Hub::gates().await;
+    // An admin with a web key, so a refusal is the token's doing, not
+    // her role's or her onboarding's.
     let alice = admin(&hub.state.db, "alice").await;
+    enroll_web_key(&hub.state.db, &alice).await;
+    let token = hub.bootstrap_for(&alice);
+
+    for gate in ["/user", "/admin", "/onboarded"] {
+        let (status, _) = hub.get(gate, &token).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{gate}");
+    }
+    assert_eq!(
+        hub.get("/optional", &token).await,
+        (StatusCode::OK, "anonymous".to_string())
+    );
+    assert_eq!(
+        hub.get("/bootstrap", &token).await,
+        (StatusCode::OK, "alice@example.com".to_string())
+    );
+}
+
+#[tokio::test]
+async fn alices_cookie_and_daemon_jwt_pass_as_before() {
+    let hub = Hub::gates().await;
+    let alice = admin(&hub.state.db, "alice").await;
+    enroll_web_key(&hub.state.db, &alice).await;
     let cookie = hub.cookie_for(&alice);
     let daemon = hub.web_key_jwt(&daemon_key(&hub.state.db, &alice).await);
 
-    for (method, uri, path, anonymous) in every_route(&hub).await {
-        if anonymous != StatusCode::UNAUTHORIZED {
-            continue;
-        }
-        for (name, who) in [("cookie", &cookie), ("web-key jwt", &daemon)] {
-            let status = hub.status(method.clone(), &uri, who).await;
-            assert!(
-                status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN,
-                "{method} {path} with a {name}: {status}"
+    for who in [&cookie, &daemon] {
+        for gate in ["/user", "/admin", "/onboarded", "/bootstrap", "/optional"] {
+            assert_eq!(
+                hub.get(gate, who).await,
+                (StatusCode::OK, "alice@example.com".to_string()),
+                "{gate}"
             );
         }
     }

@@ -20,6 +20,10 @@
 //! Only [`RequireBootstrap`] accepts a bootstrap token; every other
 //! extractor treats one as no credential at all (401).
 //!
+//! That rule lives in the extractors alone, so a handler must never read
+//! `Authorization` (or the session cookie) itself: it takes one of the
+//! extractors above, and a new route is covered by the one it picks.
+//!
 //! Session cookies are HS256 JWTs. Email is the load-bearing claim;
 //! the user row is looked up fresh on every gated request so role
 //! changes take effect immediately.

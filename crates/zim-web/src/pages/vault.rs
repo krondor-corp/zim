@@ -872,9 +872,14 @@ pub fn vault_tree(props: &Props) -> Html {
             </HeaderMenu>
         });
         if let Some(f) = &open_file.0 {
-            for seg in f.path.trim_start_matches('/').split('/') {
-                items.push(html! { <span class="app-header__sep">{ "/" }</span> });
-                items.push(html! { <span class="app-header__crumb app-header__crumb--current">{ seg.to_string() }</span> });
+            // Folder segments are tagged `--dir` so narrow screens can drop
+            // them and keep just `vault / file`.
+            let segs: Vec<&str> = f.path.trim_start_matches('/').split('/').collect();
+            let last = segs.len().saturating_sub(1);
+            for (i, seg) in segs.iter().enumerate() {
+                let dir = (i < last).then_some("app-header__crumb--dir");
+                items.push(html! { <span class={classes!("app-header__sep", dir)}>{ "/" }</span> });
+                items.push(html! { <span class={classes!("app-header__crumb", "app-header__crumb--current", dir)}>{ seg.to_string() }</span> });
             }
         }
         items

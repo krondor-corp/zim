@@ -1909,7 +1909,13 @@ html { background-color: hsl(var(--background)); }
 
   /* Header: compact, crumbs ellipsize, save status stays visible. */
   .app-header__slot--left { flex: 1 1 0; }
-  .app-header__crumb { max-width: 9rem; }
+  .app-header__crumb { max-width: none; }
+  /* Folders would each squeeze to one letter: show only vault / file. */
+  .app-header__crumb--dir { display: none; }
+  .app-header__slot--left > .vault-switch,
+  .app-header__slot--left > .app-header__sep { flex-shrink: 0; }
+  .app-header__slot--left > .app-header__crumb { flex: 0 1 auto; min-width: 0; }
+  .vault-switch .app-header__crumb { max-width: 8rem; }
   .app-header__slot--right { flex-shrink: 0; gap: 0.15rem; }
   .app-header__btn { padding: 0.3rem 0.5rem; min-height: 36px; }
   .app-header__status { max-width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

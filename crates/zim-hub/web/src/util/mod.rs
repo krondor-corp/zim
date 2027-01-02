@@ -1,9 +1,11 @@
 //! Hub-app helpers: the same-origin hub base and the web-key session.
 
-/// sessionStorage key for the unlocked web-key seed.
+/// sessionStorage key for the unlocked web-key seed of this hub (the
+/// page's own origin), the one hub this app holds a key for.
 pub const SS_KEY: &str = "zim:webkey";
 
-/// Same-origin base for the hub API (cookies + JWT audience).
+/// Same-origin base for the hub API (cookies + JWT audience), and the
+/// slot of this hub's web key in the SDK's keyring.
 pub fn origin() -> String {
     web_sys::window()
         .and_then(|w| w.location().origin().ok())

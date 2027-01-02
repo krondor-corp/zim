@@ -96,7 +96,11 @@ The web key runs the same code as the daemon for every decision:
 `zim_core::vault::validate` and `zim_core::vault::resolved`. The flow around
 them is `zim_api::hub::web_key::WebKey`, written once over a `Transport`. The
 browser SDK supplies `fetch` with a JWT minted per call; the e2e harness
-supplies a native bearer transport. The stores under it (`HubBlobStore`,
+supplies a native bearer transport. The browser SDK holds one web key per
+hub, keyed by the hub's origin (`scheme://host[:port]`): every call names its
+hub, the JWT is signed by that hub's key with that hub as `aud`, and a hub with
+no key loaded is locked, so the call errors instead of signing with another
+hub's key. The stores under it (`HubBlobStore`,
 `HubVaultLog`, `HubAccountStore`) are the hub's routes and nothing else.
 
 `HubVaultLog` has tips and no head: `VaultLog::head` on it is an error, so no

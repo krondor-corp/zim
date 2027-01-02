@@ -35,7 +35,7 @@ use zim_web::routes::Route;
 
 use crate::api::Device;
 use crate::routes::HubRoute;
-use crate::util::dismiss_share;
+use crate::util::{dismiss_share, origin};
 use zim_api::hub::VaultItem;
 
 use progress::{share_all, share_one, Action, Progress};
@@ -189,8 +189,8 @@ pub fn open(navigator: &Navigator, device: &PublicKey) {
     let _ = navigator.push_with_query(&HubRoute::DeviceShare, &[("device", device.to_hex())]);
 }
 
-/// This browser's unlocked web key.
+/// This browser's unlocked web key for this hub.
 pub fn web_key() -> Result<PublicKey, String> {
-    let hex = zim_wasm::public_key_hex().map_err(|_| "web key is locked".to_string())?;
+    let hex = zim_wasm::public_key_hex(&origin()).map_err(|_| "web key is locked".to_string())?;
     PublicKey::from_hex(&hex).map_err(|e| e.to_string())
 }

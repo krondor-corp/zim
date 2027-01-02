@@ -1,6 +1,7 @@
-//! [`HubClient`] — the JS-facing SDK over the cookie-authed routes —
-//! and [`LocalKey`].
+//! [`HubClient`] — the JS-facing SDK over the escrow and enrollment
+//! routes (cookie- or bootstrap-token-authed) — and [`LocalKey`].
 
+use url::Url;
 use wasm_bindgen::prelude::*;
 use zim_api::hub::{
     EnrollChallengeRequest, GetEscrowRequest, Kdf, ListEscrowRequest, PutEscrowBody,
@@ -9,11 +10,15 @@ use zim_api::hub::{
 use zim_api::Client;
 use zim_did::DidUrl;
 
-/// Escrow and device enrollment, as the signed-in browser session.
-/// The requests are `zim_api`'s own; the session cookie rides along
-/// because `fetch` sends it to the page's own origin.
+/// Escrow and device enrollment against one hub, as the signed-in
+/// browser session. The requests are `zim_api`'s own; the session
+/// cookie rides along because `fetch` sends it to the page's own
+/// origin — or, for a hub on another origin, a bootstrap token does
+/// ([`HubClient::with_bootstrap`]). The key it enrolls or unlocks is
+/// held in the keyring as that hub's web key.
 #[wasm_bindgen]
 pub struct HubClient {
+    base: Url,
     client: Client,
 }
 
@@ -25,11 +30,21 @@ fn js_err(e: impl std::fmt::Display) -> JsError {
 impl HubClient {
     #[wasm_bindgen(constructor)]
     pub fn new(hub_base: String) -> Result<HubClient, JsError> {
-        let base = hub_base
+        let base: Url = hub_base
             .parse()
             .map_err(|e| JsError::new(&format!("invalid hub url: {e}")))?;
         Ok(Self {
             client: Client::new(&base).map_err(js_err)?,
+            base,
+        })
+    }
+
+    /// This client, sending `Authorization: Bearer <token>` on its escrow
+    /// and enroll calls in place of relying on the session cookie.
+    pub fn with_bootstrap(&self, token: String) -> Result<HubClient, JsError> {
+        Ok(Self {
+            client: Client::with_bearer(&self.base, &token).map_err(js_err)?,
+            base: self.base.clone(),
         })
     }
 
@@ -49,15 +64,18 @@ impl HubClient {
             .parse()
             .map_err(|e| JsError::new(&format!("invalid key DID `{did}`: {e}")))?;
 
-        // 1. Fresh key into the session.
-        crate::generate_key();
+        let hub = self.base.as_str();
+
+        // 1. Fresh key into the keyring, as this hub's.
+        crate::generate_key(hub)?;
 
         // 2. Wrap it under the passphrase.
-        let blob = crate::encrypt_key_blob(&passphrase)?;
+        let blob = crate::encrypt_key_blob(hub, &passphrase)?;
         let salt = blob.salt();
         let wrapped = blob.encrypted_blob();
 
-        // 3. Escrow the wrapped blob (cookie-authed — key isn't a peer yet).
+        // 3. Escrow the wrapped blob (cookie- or bootstrap-authed — the key
+        //    isn't a peer yet).
         self.client
             .call(PutEscrowRequest(PutEscrowBody {
                 did: did.clone(),
@@ -78,20 +96,23 @@ impl HubClient {
 
         // 5. Enroll.
         self.client
-            .call(SelfEnrollRequest(crate::session_web_enrollment(challenge)?))
+            .call(SelfEnrollRequest(crate::session_web_enrollment(
+                hub, challenge,
+            )?))
             .await
             .map_err(js_err)?;
 
         Ok(LocalKey {
             did: did.to_string(),
-            seed_hex: crate::session_seed_hex()?,
+            seed_hex: crate::session_seed_hex(hub)?,
             salt,
             wrapped,
         })
     }
 
     /// Recover the device key on a fresh browser: fetch the escrowed blob,
-    /// unwrap it under `passphrase` (loading the secret into the session),
+    /// unwrap it under `passphrase` (loading the secret into the keyring as
+    /// this hub's web key),
     /// and hand back the bits to persist locally. Mirrors enrollment's
     /// return so the caller caches the same way.
     pub async fn unlock_from_escrow(&self, passphrase: String) -> Result<LocalKey, JsError> {
@@ -111,18 +132,21 @@ impl HubClient {
             .await
             .map_err(js_err)?;
 
-        // Loads the recovered secret into SESSION_KEY (or errors on a bad
+        // Loads the recovered secret as this hub's key (or errors on a bad
         // passphrase / corrupt blob). One wrap scheme exists; a second
         // `Kdf` variant makes this match stop compiling.
         match blob.kdf {
-            Kdf::Argon2idChaCha20Poly1305 => {
-                crate::unlock_key_blob(&blob.wrapped_secret, &blob.salt, &passphrase)?
-            }
+            Kdf::Argon2idChaCha20Poly1305 => crate::unlock_key_blob(
+                self.base.as_str(),
+                &blob.wrapped_secret,
+                &blob.salt,
+                &passphrase,
+            )?,
         }
 
         Ok(LocalKey {
             did: did.to_string(),
-            seed_hex: crate::session_seed_hex()?,
+            seed_hex: crate::session_seed_hex(self.base.as_str())?,
             salt: blob.salt,
             wrapped: blob.wrapped_secret,
         })

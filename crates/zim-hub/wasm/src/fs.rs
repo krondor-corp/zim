@@ -3,7 +3,7 @@
 //! [`WasmFs`] is the JS-facing handle on a vault the web key has open.
 //! The work is `zim_api::hub::web_key`: the stores over the hub's
 //! routes, and the flow that picks a head out of the hub's tips. This
-//! module gives it the session key and the browser's transport.
+//! module gives it the hub's web key and the browser's transport.
 //!
 //! This module is wasm32-only (reqwest's wasm client needs a browser
 //! `fetch`); `lib.rs` gates it behind `#[cfg(target_arch = "wasm32")]`.
@@ -18,7 +18,6 @@ use zim_core::vault::{VaultId, VaultInfo};
 
 use crate::api::{self, SdkTransport};
 use crate::read;
-use crate::SESSION_KEY;
 use zim_core::fs::EntryKind;
 
 #[wasm_bindgen]
@@ -28,13 +27,9 @@ pub struct WasmFs {
     transport: SdkTransport,
 }
 
-pub(crate) fn session_key() -> Result<zim_crypto::PrivateKey, JsError> {
-    SESSION_KEY.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| JsError::new("no session key loaded; unlock first"))
-    })
+/// The web key for the hub at `hub_base` ("hub … is locked" without one).
+fn hub_key(hub_base: &str) -> Result<zim_crypto::PrivateKey, JsError> {
+    crate::keyring::with_key(hub_base, zim_crypto::PrivateKey::clone).map_err(|e| JsError::new(&e))
 }
 
 pub(crate) fn parse_base(hub_base: &str) -> Result<Url, JsError> {
@@ -43,10 +38,13 @@ pub(crate) fn parse_base(hub_base: &str) -> Result<Url, JsError> {
         .map_err(|e| JsError::new(&format!("invalid hub url: {e}")))
 }
 
-/// The session's web key against the hub at `hub_base`.
+/// The hub's own web key against the hub at `hub_base`.
 pub(crate) fn session(hub_base: &str) -> Result<(WebKey<SdkTransport>, SdkTransport), JsError> {
     let transport = SdkTransport::new(parse_base(hub_base)?);
-    Ok((WebKey::new(transport.clone(), session_key()?), transport))
+    Ok((
+        WebKey::new(transport.clone(), hub_key(hub_base)?),
+        transport,
+    ))
 }
 
 // Rust-only surface: the SPA links this crate directly, so these hand it
